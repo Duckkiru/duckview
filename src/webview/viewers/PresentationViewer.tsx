@@ -1,0 +1,329 @@
+// Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
+// SPDX-License-Identifier: MIT
+
+import { useEffect, useState } from 'react';
+import type { PresentationPayload, PresentationSlide } from '../../core/protocol';
+import { getVsCodeApi } from '../vscodeApi';
+
+interface Props {
+  payload: PresentationPayload;
+  canEdit: boolean;
+}
+
+export default function PresentationViewer({ payload, canEdit }: Props) {
+  const [slides, setSlides] = useState<PresentationSlide[]>(payload.slides);
+  const [selected, setSelected] = useState(0);
+  const [editMode, setEditMode] = useState(false);
+  const [presentMode, setPresentMode] = useState(false);
+
+  useEffect(() => {
+    setSlides(payload.slides);
+    setSelected(0);
+  }, [payload]);
+
+  useEffect(() => {
+    if (!presentMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPresentMode(false);
+      else if (e.key === 'ArrowRight' || e.key === ' ') {
+        setSelected((i) => Math.min(slides.length - 1, i + 1));
+      } else if (e.key === 'ArrowLeft') {
+        setSelected((i) => Math.max(0, i - 1));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [presentMode, slides.length]);
+
+  const commitSlides = (next: PresentationSlide[], nextSelected = selected) => {
+    const reindexed = next.map((s, idx) => ({ ...s, index: idx + 1 }));
+    setSlides(reindexed);
+    setSelected(Math.max(0, Math.min(reindexed.length - 1, nextSelected)));
+    getVsCodeApi().postMessage({ type: 'updatePresentationSlides', slides: reindexed });
+  };
+
+  const slide = slides[selected];
+
+  const updateCurrentSlide = (patch: Partial<PresentationSlide>) => {
+    if (!slide || !canEdit) return;
+    const next = slides.map((s, idx) => (idx === selected ? { ...s, ...patch } : s));
+    commitSlides(next, selected);
+  };
+
+  const addSlide = () => {
+    const inserted: PresentationSlide = {
+      index: selected + 2,
+      title: `Slide ${slides.length + 1}`,
+      texts: ['New bullet point'],
+      notes: '',
+      images: [],
+    };
+    const next = [...slides];
+    next.splice(selected + 1, 0, inserted);
+    commitSlides(next, selected + 1);
+    setEditMode(true);
+  };
+
+  const duplicateSlide = () => {
+    if (!slide) return;
+    const copy: PresentationSlide = {
+      ...slide,
+      texts: [...slide.texts],
+      images: slide.images.map((im) => ({ ...im })),
+    };
+    const next = [...slides];
+    next.splice(selected + 1, 0, copy);
+    commitSlides(next, selected + 1);
+  };
+
+  const deleteSlide = () => {
+    if (slides.length <= 1) return;
+    const next = slides.filter((_, idx) => idx !== selected);
+    commitSlides(next, Math.max(0, selected - 1));
+  };
+
+  const moveSlide = (delta: -1 | 1) => {
+    const target = selected + delta;
+    if (target < 0 || target >= slides.length) return;
+    const next = [...slides];
+    const [item] = next.splice(selected, 1);
+    next.splice(target, 0, item);
+    commitSlides(next, target);
+  };
+
+  const handleImageUpload = (file: File | null) => {
+    if (!file || !slide || !canEdit) return;
+    if (file.size > 4 * 1024 * 1024) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        updateCurrentSlide({
+          images: [...slide.images, { dataUri: reader.result, alt: file.name }],
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  if (presentMode && slide) {
+    return (
+      <div className="ufv-present-overlay">
+        <div className="ufv-sheet-bar">
+          <span className="ufv-badge">
+            Present Mode · Slide {slide.index} / {slides.length} (← / → / Esc)
+          </span>
+          <div className="ufv-spacer" />
+          <button className="ufv-btn" onClick={() => setSelected((i) => Math.max(0, i - 1))}>
+            Prev
+          </button>
+          <button className="ufv-btn" onClick={() => setSelected((i) => Math.min(slides.length - 1, i + 1))}>
+            Next
+          </button>
+          <button className="ufv-btn ufv-btn-primary" onClick={() => setPresentMode(false)}>
+            Exit Present
+          </button>
+        </div>
+        <div className="ufv-present-stage">
+          <h1 className="ufv-present-title">{slide.title}</h1>
+          <ul className="ufv-present-list">
+            {slide.texts.map((t, i) => (
+              <li key={i}>{t}</li>
+            ))}
+          </ul>
+          {slide.images.length > 0 && (
+            <div className="ufv-slide-images">
+              {slide.images.map((img, i) => (
+                <img key={i} src={img.dataUri} alt={img.alt} />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="ufv-pres-layout">
+      <aside className="ufv-pres-sidebar">
+        <div className="ufv-sheet-bar">
+          {canEdit && (
+            <button className="ufv-btn ufv-btn-primary" onClick={addSlide}>
+              + Slide
+            </button>
+          )}
+          {slides.length > 0 && (
+            <button className="ufv-btn" onClick={() => setPresentMode(true)}>
+              ▶ Present
+            </button>
+          )}
+        </div>
+        {payload.libreOfficeAvailable && (
+          <button
+            className="ufv-btn"
+            onClick={() => getVsCodeApi().postMessage({ type: 'requestLibreOfficeRender' })}
+          >
+            Render PDF (LibreOffice)
+          </button>
+        )}
+        <p className="ufv-badge">Slides: {slides.length}</p>
+        {slides.map((s, idx) => (
+          <button
+            key={`${s.index}-${idx}`}
+            className={`ufv-slide-thumb ${idx === selected ? 'ufv-slide-thumb-active' : ''}`}
+            onClick={() => setSelected(idx)}
+          >
+            <strong>#{s.index}</strong> {s.title.slice(0, 48)}
+          </button>
+        ))}
+      </aside>
+
+      <main className="ufv-slide-stage">
+        {!slide ? (
+          <div className="ufv-center-state">
+            <p>No slides in presentation.</p>
+            {canEdit && (
+              <button className="ufv-btn ufv-btn-primary" onClick={addSlide}>
+                + Create First Slide
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="ufv-sheet-bar">
+              <button className="ufv-btn" disabled={selected <= 0} onClick={() => setSelected((i) => i - 1)}>
+                Prev
+              </button>
+              <span className="ufv-badge">
+                Slide {slide.index} / {slides.length}
+              </span>
+              <button
+                className="ufv-btn"
+                disabled={selected >= slides.length - 1}
+                onClick={() => setSelected((i) => i + 1)}
+              >
+                Next
+              </button>
+              {canEdit && (
+                <>
+                  <button
+                    className={`ufv-btn ${editMode ? 'ufv-btn-active' : ''}`}
+                    onClick={() => setEditMode((v) => !v)}
+                  >
+                    {editMode ? 'Done Editing' : 'Edit Slide'}
+                  </button>
+                  <button className="ufv-btn" onClick={duplicateSlide}>
+                    Duplicate
+                  </button>
+                  <button className="ufv-btn" disabled={selected <= 0} onClick={() => moveSlide(-1)}>
+                    ↑
+                  </button>
+                  <button className="ufv-btn" disabled={selected >= slides.length - 1} onClick={() => moveSlide(1)}>
+                    ↓
+                  </button>
+                  <button
+                    className="ufv-btn ufv-btn-danger"
+                    disabled={slides.length <= 1}
+                    onClick={deleteSlide}
+                  >
+                    Delete Slide
+                  </button>
+                </>
+              )}
+            </div>
+
+            {editMode && canEdit ? (
+              <section className="ufv-slide-card">
+                <label>
+                  <strong>Slide Title</strong>
+                  <input
+                    className="ufv-input ufv-formula-input"
+                    value={slide.title}
+                    onChange={(e) => updateCurrentSlide({ title: e.target.value })}
+                  />
+                </label>
+                <p>
+                  <strong>Bullet Points (one per line)</strong>
+                </p>
+                <textarea
+                  className="ufv-textarea"
+                  value={slide.texts.join('\n')}
+                  onChange={(e) =>
+                    updateCurrentSlide({
+                      texts: e.target.value.split('\n').filter((l) => l.length > 0),
+                    })
+                  }
+                />
+                <p>
+                  <strong>Speaker Notes</strong>
+                </p>
+                <textarea
+                  className="ufv-textarea"
+                  value={slide.notes}
+                  onChange={(e) => updateCurrentSlide({ notes: e.target.value })}
+                />
+                <div className="ufv-sheet-bar">
+                  <label className="ufv-btn">
+                    + Add Image
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/gif,image/webp"
+                      hidden
+                      onChange={(e) => handleImageUpload(e.target.files?.[0] ?? null)}
+                    />
+                  </label>
+                </div>
+                {slide.images.length > 0 && (
+                  <div className="ufv-slide-images">
+                    {slide.images.map((img, i) => (
+                      <div key={i}>
+                        <img src={img.dataUri} alt={img.alt} />
+                        <div>
+                          <button
+                            className="ufv-btn ufv-btn-danger"
+                            onClick={() =>
+                              updateCurrentSlide({
+                                images: slide.images.filter((_, idx) => idx !== i),
+                              })
+                            }
+                          >
+                            Remove Image
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            ) : (
+              <>
+                <section className="ufv-slide-card">
+                  <h2>{slide.title}</h2>
+                  {slide.texts.length > 0 && (
+                    <ul>
+                      {slide.texts.map((t, i) => (
+                        <li key={i}>{t}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {slide.images.length > 0 && (
+                    <div className="ufv-slide-images">
+                      {slide.images.map((img, i) => (
+                        <img key={i} src={img.dataUri} alt={img.alt} />
+                      ))}
+                    </div>
+                  )}
+                </section>
+                {slide.notes && (
+                  <section className="ufv-notes-box">
+                    <strong>Speaker Notes</strong>
+                    <div>{slide.notes}</div>
+                  </section>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}

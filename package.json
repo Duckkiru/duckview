@@ -1,0 +1,365 @@
+{
+  "name": "duckview",
+  "displayName": "DuckView",
+  "description": "Xem, sửa và xuất Markdown an toàn cho Excel, Word, PowerPoint, PDF, SQLite, Archive, EPUB, Media, Font, Email, Cert và mọi file nhị phân ngay trong Antigravity IDE, VS Code, Cursor & Windsurf.",
+  "version": "0.3.0",
+  "publisher": "duckkiru",
+  "author": {
+    "name": "Duckkiru",
+    "url": "https://github.com/Duckkiru"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Duckkiru/duckview.git"
+  },
+  "homepage": "https://github.com/Duckkiru/duckview#readme",
+  "bugs": {
+    "url": "https://github.com/Duckkiru/duckview/issues"
+  },
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "antigravity",
+    "duckview",
+    "excel",
+    "xlsx",
+    "docx",
+    "pptx",
+    "pdf",
+    "hex",
+    "viewer",
+    "markdown"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Disables external local binaries (LibreOffice, FFmpeg, 7-Zip/unrar) in untrusted workspaces while keeping offline sandboxed viewers available."
+    }
+  },
+  "activationEvents": [
+    "onCustomEditor:universalViewer.editor",
+    "onCustomEditor:universalViewer.hexEditor",
+    "onCommand:universalViewer.openWith",
+    "onCommand:universalViewer.openAsHex",
+    "onCommand:universalViewer.extractMarkdown"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "universalViewer.editor",
+        "displayName": "Universal File Viewer",
+        "priority": "default",
+        "selector": [
+          {
+            "filenamePattern": "*.xlsx"
+          },
+          {
+            "filenamePattern": "*.xlsm"
+          },
+          {
+            "filenamePattern": "*.xls"
+          },
+          {
+            "filenamePattern": "*.xlsb"
+          },
+          {
+            "filenamePattern": "*.ods"
+          },
+          {
+            "filenamePattern": "*.docx"
+          },
+          {
+            "filenamePattern": "*.docm"
+          },
+          {
+            "filenamePattern": "*.doc"
+          },
+          {
+            "filenamePattern": "*.odt"
+          },
+          {
+            "filenamePattern": "*.rtf"
+          },
+          {
+            "filenamePattern": "*.pptx"
+          },
+          {
+            "filenamePattern": "*.pptm"
+          },
+          {
+            "filenamePattern": "*.ppt"
+          },
+          {
+            "filenamePattern": "*.odp"
+          },
+          {
+            "filenamePattern": "*.pdf"
+          },
+          {
+            "filenamePattern": "*.sqlite"
+          },
+          {
+            "filenamePattern": "*.sqlite3"
+          },
+          {
+            "filenamePattern": "*.db"
+          },
+          {
+            "filenamePattern": "*.parquet"
+          },
+          {
+            "filenamePattern": "*.epub"
+          },
+          {
+            "filenamePattern": "*.ipynb"
+          },
+          {
+            "filenamePattern": "*.eml"
+          },
+          {
+            "filenamePattern": "*.ics"
+          },
+          {
+            "filenamePattern": "*.vcf"
+          },
+          {
+            "filenamePattern": "*.ttf"
+          },
+          {
+            "filenamePattern": "*.otf"
+          },
+          {
+            "filenamePattern": "*.woff"
+          },
+          {
+            "filenamePattern": "*.woff2"
+          },
+          {
+            "filenamePattern": "*.pem"
+          },
+          {
+            "filenamePattern": "*.crt"
+          },
+          {
+            "filenamePattern": "*.cer"
+          },
+          {
+            "filenamePattern": "*.der"
+          },
+          {
+            "filenamePattern": "*.p12"
+          },
+          {
+            "filenamePattern": "*.pfx"
+          },
+          {
+            "filenamePattern": "*.tar"
+          },
+          {
+            "filenamePattern": "*.gz"
+          },
+          {
+            "filenamePattern": "*.tgz"
+          }
+        ]
+      },
+      {
+        "viewType": "universalViewer.optionEditor",
+        "displayName": "Universal File Viewer",
+        "priority": "option",
+        "selector": [
+          {
+            "filenamePattern": "*.csv"
+          },
+          {
+            "filenamePattern": "*.tsv"
+          },
+          {
+            "filenamePattern": "*.svg"
+          },
+          {
+            "filenamePattern": "*.xml"
+          },
+          {
+            "filenamePattern": "*.zip"
+          },
+          {
+            "filenamePattern": "*.jar"
+          },
+          {
+            "filenamePattern": "*.vsix"
+          },
+          {
+            "filenamePattern": "*"
+          }
+        ]
+      },
+      {
+        "viewType": "universalViewer.hexEditor",
+        "displayName": "Universal Hex Viewer",
+        "priority": "option",
+        "selector": [
+          {
+            "filenamePattern": "*"
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "universalViewer.openWith",
+        "title": "Universal Viewer: Open With Universal Viewer"
+      },
+      {
+        "command": "universalViewer.openAsHex",
+        "title": "Universal Viewer: Open as Hex"
+      },
+      {
+        "command": "universalViewer.extractMarkdown",
+        "title": "Universal Viewer: Extract Safe Markdown (AI-Ready)"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "universalViewer.openWith",
+          "group": "navigation@100"
+        },
+        {
+          "command": "universalViewer.openAsHex",
+          "group": "navigation@101"
+        },
+        {
+          "command": "universalViewer.extractMarkdown",
+          "group": "navigation@102"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Universal File Viewer",
+      "properties": {
+        "universalViewer.limits.maxConcurrentOpens": {
+          "type": "number",
+          "default": 8,
+          "minimum": 1,
+          "maximum": 32,
+          "description": "Maximum number of files parsed or held active concurrently."
+        },
+        "universalViewer.limits.totalMemoryBudgetMb": {
+          "type": "number",
+          "default": 1024,
+          "minimum": 128,
+          "maximum": 8192,
+          "description": "Estimated global RAM budget across open viewers, workers, and caches (MB)."
+        },
+        "universalViewer.limits.workerMaxHeapMb": {
+          "type": "number",
+          "default": 256,
+          "minimum": 64,
+          "maximum": 512,
+          "description": "V8 maxOldGenerationSizeMb per worker thread (limits V8 heap only, not OS sandbox)."
+        },
+        "universalViewer.limits.maxZipRatio": {
+          "type": "number",
+          "default": 100,
+          "minimum": 10,
+          "maximum": 1000,
+          "description": "Maximum allowed uncompressed/compressed ratio before blocking as an archive bomb."
+        },
+        "universalViewer.limits.maxCellDisplayChars": {
+          "type": "number",
+          "default": 2000,
+          "minimum": 100,
+          "maximum": 50000,
+          "description": "Maximum characters rendered inline per spreadsheet cell before truncation."
+        },
+        "universalViewer.ui.theme": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "light",
+            "dark"
+          ],
+          "default": "auto",
+          "description": "Color theme for Universal File Viewer webviews: auto (follow IDE), light, or dark."
+        },
+        "universalViewer.save.createBackup": {
+          "type": "boolean",
+          "default": true,
+          "description": "Create a one-time .bak backup copy before overwriting a file during an editing session (in addition to atomic temp-file swap)."
+        },
+        "universalViewer.tools.libreOfficePath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional override path for LibreOffice soffice binary (only used in trusted workspaces)."
+        },
+        "universalViewer.tools.ffmpegPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional override path for FFmpeg binary (only used in trusted workspaces)."
+        },
+        "universalViewer.tools.sevenZipPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional override path for 7-Zip / unrar binary (only used in trusted workspaces)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.webview.json",
+    "lint": "eslint src test",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build:extension": "node esbuild.extension.mjs",
+    "build:extension:prod": "node esbuild.extension.mjs --prod",
+    "build:webview": "vite build --config vite.webview.config.ts",
+    "build": "npm run build:extension && npm run build:webview",
+    "build:prod": "npm run build:extension:prod && npm run build:webview",
+    "audit:license": "node scripts/license-audit.mjs",
+    "audit:security": "node scripts/security-audit.mjs",
+    "package": "node scripts/package.mjs"
+  },
+  "dependencies": {
+    "chardet": "2.2.3",
+    "docx-preview": "0.4.1",
+    "dompurify": "3.5.2",
+    "exifr": "7.1.3",
+    "fast-xml-parser": "5.12.2",
+    "fflate": "0.8.4",
+    "file-type": "22.4.0",
+    "hyparquet": "1.35.3",
+    "iconv-lite": "0.7.3",
+    "jszip": "3.10.2",
+    "mammoth": "1.13.1",
+    "opentype.js": "2.0.2",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "6.5.438",
+    "postal-mime": "4.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sql.js": "1.17.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.24.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@types/vscode": "1.95.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "@vscode/vsce": "^3.4.0",
+    "esbuild": "^0.25.2",
+    "eslint": "^9.24.0",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.30.0",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.4"
+  }
+}
