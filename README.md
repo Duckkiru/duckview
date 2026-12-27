@@ -30,18 +30,18 @@ Extension xem, sửa và quản lý nhiều định dạng file trực tiếp tr
 
 ## Cài đặt nhanh qua Terminal trong IDE
 
-Mở Terminal ngay trong **Antigravity IDE / VS Code / Cursor / Windsurf** và dán 1 dòng:
+Mở Terminal ngay trong **Antigravity IDE / VS Code / Cursor / Windsurf** rồi dán **1 dòng** (tự tìm đúng vị trí cài IDE trên mọi máy, tự tải bản mới nhất):
 
 ### Windows (PowerShell)
 
 ```powershell
-$u = (Invoke-RestMethod "https://api.github.com/repos/Duckkiru/duckview/releases/latest").assets | Where-Object { $_.name -like "*.vsix" } | Select-Object -First 1 -ExpandProperty browser_download_url; $f = "$env:TEMP\duckview.vsix"; Invoke-WebRequest $u -OutFile $f; foreach ($c in @("$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd","code","cursor","windsurf")) { if ((Test-Path $c) -or (Get-Command $c -ErrorAction SilentlyContinue)) { & $c --install-extension $f --force } }; Remove-Item $f -Force
+irm https://raw.githubusercontent.com/Duckkiru/duckview/main/install.ps1 | iex
 ```
 
 ### macOS / Linux
 
 ```bash
-URL=$(curl -fsSL "https://api.github.com/repos/Duckkiru/duckview/releases/latest" | grep -oE '"browser_download_url":\s*"[^"]+\.vsix"' | head -n1 | cut -d'"' -f4) && curl -fsSL "$URL" -o /tmp/duckview.vsix && for b in antigravity-ide code cursor windsurf; do command -v "$b" >/dev/null 2>&1 && "$b" --install-extension /tmp/duckview.vsix --force; done && rm -f /tmp/duckview.vsix
+curl -fsSL https://raw.githubusercontent.com/Duckkiru/duckview/main/install.sh | bash
 ```
 
 Cài xong nhấn `Ctrl+Shift+P` → **Developer: Reload Window**, DuckView sẽ tự hiện trong mục **Extensions**.
