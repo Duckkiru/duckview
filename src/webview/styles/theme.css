@@ -1327,3 +1327,111 @@ body,
 .ufv-sql-editor:focus {
   border-color: var(--ufv-accent);
 }
+
+/* XAPK / Android Package & Encrypted File Inspector */
+.ufv-ext-xapk { background: rgba(61, 220, 132, 0.15); color: #3ddc84; }
+.ufv-ext-encrypted { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+:root[data-ufv-theme="light"] .ufv-ext-xapk { color: #0b8043; }
+:root[data-ufv-theme="light"] .ufv-ext-encrypted { color: #b45309; }
+
+.ufv-enc-wrap {
+  max-width: 780px;
+  width: 100%;
+  margin: 24px auto;
+  padding: 0 16px;
+}
+
+.ufv-enc-head {
+  border-radius: 6px;
+  margin-bottom: 12px;
+}
+
+.ufv-enc-summary {
+  margin: 0 0 16px;
+  line-height: 1.6;
+}
+
+.ufv-enc-section {
+  margin-bottom: 16px;
+}
+
+.ufv-enc-entropy-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+
+.ufv-entropy-meter {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  appearance: none;
+  border: 1px solid var(--ufv-border);
+  background: var(--ufv-bg);
+}
+
+.ufv-entropy-meter::-webkit-progress-bar {
+  background: var(--ufv-bg);
+}
+
+.ufv-entropy-high::-webkit-progress-value {
+  background: var(--ufv-danger-fg);
+}
+
+.ufv-entropy-medium::-webkit-progress-value {
+  background: var(--ufv-dirty);
+}
+
+.ufv-entropy-low::-webkit-progress-value {
+  background: var(--ufv-accent);
+}
+
+.ufv-enc-label {
+  margin-bottom: 6px;
+}
+
+.ufv-enc-pre {
+  background: var(--ufv-bg);
+  border: 1px solid var(--ufv-border);
+  border-radius: 6px;
+}
+
+.ufv-enc-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.ufv-wrap-badge {
+  white-space: normal;
+}
+
+.ufv-enc-note {
+  white-space: normal;
+  line-height: 1.5;
+  padding-top: 10px;
+  border-top: 1px solid var(--ufv-grid-line);
+}
+
+.ufv-pw-card {
+  max-width: 480px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 24px auto;
+}
+
+.ufv-pw-card h3,
+.ufv-pw-card h4 {
+  margin: 0;
+}
+
+.ufv-pw-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}

@@ -14,17 +14,21 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
   const [entriesList, setEntriesList] = useState<ArchiveEntryInfo[]>(payload.entries);
   const [filter, setFilter] = useState('');
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [passwordInput, setPasswordInput] = useState('');
   const [preview, setPreview] = useState<{
     entryPath: string;
     contentType: 'text' | 'image' | 'binary';
     content: string;
     truncated?: boolean;
+    passwordRequired?: boolean;
+    wrongPassword?: boolean;
   } | null>(null);
 
   useEffect(() => {
     setEntriesList(payload.entries);
     setSelectedPath(null);
     setPreview(null);
+    setPasswordInput('');
   }, [payload]);
 
   useEffect(() => {
@@ -35,6 +39,8 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
           contentType: msg.contentType,
           content: msg.content,
           truncated: msg.truncated,
+          passwordRequired: msg.passwordRequired,
+          wrongPassword: msg.wrongPassword,
         });
       } else if (msg.type === 'archiveUpdated') {
         setEntriesList(msg.entries);
@@ -44,14 +50,23 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
     });
   }, []);
 
-  const openEntry = (entryPath: string) => {
+  const openEntry = (entryPath: string, password?: string) => {
     setSelectedPath(entryPath);
     setPreview(null);
     getVsCodeApi().postMessage({
       type: 'requestArchiveEntry',
       requestId: `${entryPath}-${Date.now()}`,
       entryPath,
+      password,
     });
+  };
+
+  const handlePasswordSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPath || !passwordInput) return;
+    const pw = passwordInput;
+    setPasswordInput(''); // Clear immediately from React state
+    openEntry(selectedPath, pw);
   };
 
   const q = filter.trim().toLowerCase();
@@ -62,8 +77,8 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
       <div className="ufv-list-pane">
         <div className="ufv-sheet-bar">
           <input
-            className="ufv-input"
-            placeholder="Filter entries..."
+            className="ufv-input ufv-formula-input"
+            placeholder="Lọc file…"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
@@ -75,14 +90,14 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
               className="ufv-btn ufv-btn-primary"
               onClick={() => getVsCodeApi().postMessage({ type: 'archiveMutate', op: 'addFromDisk' })}
             >
-              + Add Files
+              + Thêm file
             </button>
           )}
           <button
             className="ufv-btn"
             onClick={() => getVsCodeApi().postMessage({ type: 'archiveMutate', op: 'extractAll' })}
           >
-            Extract All
+            Giải nén hết
           </button>
         </div>
 
@@ -93,14 +108,22 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
             disabled={entry.isDirectory}
             onClick={() => openEntry(entry.path)}
           >
-            <span>{entry.path}</span>
-            <span className="ufv-badge">{formatBytes(entry.uncompressedSize)}</span>
+            <span>
+              {entry.isEncrypted ? '🔒 ' : ''}
+              {entry.path}
+            </span>
+            <span className="ufv-badge">
+              {entry.isEncrypted && entry.encryptionMethod && entry.encryptionMethod !== 'none'
+                ? `${entry.encryptionMethod.toUpperCase()} · `
+                : ''}
+              {formatBytes(entry.uncompressedSize)}
+            </span>
           </button>
         ))}
       </div>
 
       <div className="ufv-preview-pane">
-        {!selectedPath && <p>Select an entry on the left to inspect, extract, rename, or delete.</p>}
+        {!selectedPath && <p className="ufv-meta-muted">Chọn một file bên trái để xem trước, giải nén, đổi tên hoặc xóa.</p>}
         {selectedPath && (
           <div className="ufv-sheet-bar">
             <strong>{selectedPath}</strong>
@@ -115,14 +138,14 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
                 })
               }
             >
-              Extract File
+              Giải nén
             </button>
             {canEdit && (
               <>
                 <button
-                  className="ufv-btn"
+                  className="ufv-btn ufv-btn-ghost"
                   onClick={() => {
-                    const next = window.prompt('Rename entry to:', selectedPath);
+                    const next = window.prompt('Đổi tên thành:', selectedPath);
                     if (next && next !== selectedPath) {
                       getVsCodeApi().postMessage({
                         type: 'archiveMutate',
@@ -133,12 +156,12 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
                     }
                   }}
                 >
-                  Rename
+                  Đổi tên
                 </button>
                 <button
-                  className="ufv-btn ufv-btn-danger"
+                  className="ufv-btn ufv-btn-ghost ufv-btn-danger"
                   onClick={() => {
-                    if (window.confirm(`Delete "${selectedPath}" from archive?`)) {
+                    if (window.confirm(`Xóa "${selectedPath}" khỏi file nén?`)) {
                       getVsCodeApi().postMessage({
                         type: 'archiveMutate',
                         op: 'delete',
@@ -147,14 +170,40 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
                     }
                   }}
                 >
-                  Delete
+                  Xóa
                 </button>
               </>
             )}
           </div>
         )}
-        {selectedPath && !preview && <p>Inspecting {selectedPath}…</p>}
-        {preview && (
+        {selectedPath && !preview && <p className="ufv-meta-muted">Đang mở {selectedPath}…</p>}
+
+        {preview?.passwordRequired && (
+          <div className="ufv-info-card ufv-pw-card">
+            <h4>🔒 File này được bảo vệ bằng mật khẩu</h4>
+            <p className="ufv-meta-muted">
+              Mật khẩu chỉ dùng tạm trong bộ nhớ để giải mã xem trước và không bao giờ lưu ra đĩa hay log.
+            </p>
+            {preview.wrongPassword && (
+              <div className="ufv-error-box">Mật khẩu không đúng hoặc dữ liệu bị thay đổi.</div>
+            )}
+            <form className="ufv-pw-form" onSubmit={handlePasswordSubmit}>
+              <input
+                type="password"
+                className="ufv-input ufv-formula-input"
+                autoFocus
+                placeholder="Nhập mật khẩu file ZIP…"
+                value={passwordInput}
+                onChange={(e) => setPasswordInput(e.target.value)}
+              />
+              <button type="submit" className="ufv-btn ufv-btn-primary">
+                Giải mã xem thử
+              </button>
+            </form>
+          </div>
+        )}
+
+        {preview && !preview.passwordRequired && (
           <div>
             {preview.contentType === 'image' ? (
               <img className="ufv-svg-img" src={preview.content} alt={preview.entryPath} />

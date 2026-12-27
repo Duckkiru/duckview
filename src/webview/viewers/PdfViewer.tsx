@@ -21,6 +21,10 @@ export default function PdfViewer({ payload, canEdit }: Props) {
   const [numPages, setNumPages] = useState(0);
   const [scale, setScale] = useState(1.25);
   const [error, setError] = useState<string | null>(null);
+  const [passwordNeeded, setPasswordNeeded] = useState(false);
+  const [passwordWrong, setPasswordWrong] = useState(false);
+  const [passwordInput, setPasswordInput] = useState('');
+  const passwordCallbackRef = useRef<((pw: string) => void) | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -64,6 +68,11 @@ export default function PdfViewer({ payload, canEdit }: Props) {
           enableXfa: false,
           disableAutoFetch: true,
         } as Parameters<typeof pdfjs.getDocument>[0]);
+        task.onPassword = (updatePassword: (password: string) => void, reason: number) => {
+          passwordCallbackRef.current = updatePassword;
+          setPasswordNeeded(true);
+          setPasswordWrong(reason === 2); // PasswordResponses.INCORRECT_PASSWORD === 2
+        };
         loadingTask = task as unknown as { promise: Promise<unknown>; destroy: () => Promise<void> };
 
         const doc = (await task.promise) as unknown as {
@@ -76,6 +85,9 @@ export default function PdfViewer({ payload, canEdit }: Props) {
           return;
         }
         pdfDocRef.current = doc;
+        passwordCallbackRef.current = null;
+        setPasswordNeeded(false);
+        setPasswordWrong(false);
         setNumPages(doc.numPages);
         setPageNum((prev) => Math.min(Math.max(1, prev), doc.numPages));
       } catch (err) {
@@ -138,6 +150,41 @@ export default function PdfViewer({ payload, canEdit }: Props) {
       ...extra,
     });
   };
+
+  const submitPdfPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordCallbackRef.current || !passwordInput) return;
+    const pw = passwordInput;
+    setPasswordInput(''); // Clear from state immediately
+    passwordCallbackRef.current(pw);
+  };
+
+  if (passwordNeeded) {
+    return (
+      <div className="ufv-center-state">
+        <div className="ufv-info-card ufv-pw-card">
+          <h3>🔒 PDF được bảo vệ bằng mật khẩu</h3>
+          <p className="ufv-meta-muted">
+            Mật khẩu chỉ dùng tạm trong bộ nhớ để mở file PDF này và không bao giờ lưu lại.
+          </p>
+          {passwordWrong && <div className="ufv-error-box">Mật khẩu không đúng. Vui lòng thử lại.</div>}
+          <form className="ufv-pw-form" onSubmit={submitPdfPassword}>
+            <input
+              type="password"
+              className="ufv-input ufv-formula-input"
+              autoFocus
+              placeholder="Nhập mật khẩu PDF…"
+              value={passwordInput}
+              onChange={(e) => setPasswordInput(e.target.value)}
+            />
+            <button type="submit" className="ufv-btn ufv-btn-primary">
+              Mở khóa PDF
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   if (error) {
     return (

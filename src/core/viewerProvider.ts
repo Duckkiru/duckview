@@ -511,7 +511,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         if (resp.payload.kind === 'presentation') session.cachedSlides = resp.payload.slides;
         if (resp.payload.kind === 'text') session.cachedTextContent = resp.payload.content;
         if (resp.payload.kind === 'svg') session.cachedTextContent = resp.payload.rawXml;
-        if (targetKind === 'archive') session.cachedZipBytes = rawBytes;
+        if (targetKind === 'archive' || targetKind === 'xapk') session.cachedZipBytes = rawBytes;
         if ('markdownExport' in resp.payload && resp.payload.markdownExport) {
           session.lastMarkdownExport = resp.payload.markdownExport;
         }
@@ -726,11 +726,24 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
 
         case 'requestArchiveEntry': {
           if (!session.cachedZipBytes) return;
+          const passwordBytes = msg.password ? new TextEncoder().encode(msg.password) : undefined;
           try {
             const preview = (await this.workerPool.run(
-              { op: 'previewZipEntry', bytes: session.cachedZipBytes, entryPath: msg.entryPath },
-              { timeoutMs: 10_000, signal: session.abortController.signal },
-            )) as { contentType: 'text' | 'image' | 'binary'; content: string; truncated: boolean };
+              {
+                op: 'previewZipEntry',
+                bytes: session.cachedZipBytes,
+                entryPath: msg.entryPath,
+                isXapk: session.lastMetadata?.viewerKind === 'xapk',
+                passwordBytes,
+              },
+              { timeoutMs: 15_000, signal: session.abortController.signal },
+            )) as {
+              contentType: 'text' | 'image' | 'binary';
+              content: string;
+              truncated: boolean;
+              passwordRequired?: boolean;
+              wrongPassword?: boolean;
+            };
             post({
               type: 'archiveFilePreview',
               requestId: msg.requestId,
@@ -745,6 +758,8 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
               contentType: 'binary',
               content: `Blocked or failed preview: ${err instanceof Error ? err.message : String(err)}`,
             });
+          } finally {
+            passwordBytes?.fill(0);
           }
           break;
         }

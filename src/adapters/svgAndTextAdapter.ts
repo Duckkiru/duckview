@@ -14,6 +14,7 @@ import { buildSafeMarkdownExport, escapeUntrustedMarkdownText } from '../core/ma
 import type { ArchivePayload, HiddenTextSegment, SvgPayload, TextPayload } from '../core/protocol';
 import { buildSafeSvgImgDataUri } from '../core/sanitizer';
 import { assertSafeDecodedXml, decodeAndValidateXmlBytes } from '../core/xmlGuard';
+import { listZipEntriesWithEncryption } from '../core/zipDecrypt';
 
 export function parseSvgToPayload(
   bytes: Uint8Array,
@@ -84,31 +85,55 @@ export function parseZipListingToPayload(
   const entries = inspectZipCentralDirectory(bytes);
   validateZipHeaders(entries, archiveLimits, 0);
 
+  let encEntries: ReturnType<typeof listZipEntriesWithEncryption> = [];
+  try {
+    encEntries = listZipEntriesWithEncryption(bytes);
+  } catch {
+    // Fallback to plain metadata if encryption header inspection fails
+  }
+  const encMap = new Map(encEntries.map((e) => [e.path, e]));
+
   let totalCompressed = 0;
   let totalUncompressed = 0;
+  let hasEncryptedEntries = false;
   for (const e of entries) {
     totalCompressed += e.compressedSize;
     totalUncompressed += e.uncompressedSize;
+    if (encMap.get(e.path)?.isEncrypted) hasEncryptedEntries = true;
   }
 
   const mdLines = entries
     .slice(0, 500)
     .map(
       (e) =>
-        `- \`${escapeUntrustedMarkdownText(e.path)}\` (${e.uncompressedSize} B uncompressed, ${e.compressedSize} B compressed)`,
+        `- \`${escapeUntrustedMarkdownText(e.path)}\`${encMap.get(e.path)?.isEncrypted ? ' 🔒' : ''} (${e.uncompressedSize} B uncompressed, ${e.compressedSize} B compressed)`,
     );
+
+  const warnings: string[] = [];
+  if (hasEncryptedEntries) {
+    warnings.push('Archive contains password-encrypted entries (ZipCrypto / WinZip AES). Enter password to preview in memory.');
+  }
+  if (entries.length > 500) {
+    warnings.push(`Showing full tree (${entries.length} entries); Markdown lists first 500.`);
+  }
 
   return {
     kind: 'archive',
-    entries: entries.map((e) => ({
-      path: e.path,
-      compressedSize: e.compressedSize,
-      uncompressedSize: e.uncompressedSize,
-      isDirectory: e.isDirectory,
-    })),
+    entries: entries.map((e) => {
+      const enc = encMap.get(e.path);
+      return {
+        path: e.path,
+        compressedSize: e.compressedSize,
+        uncompressedSize: e.uncompressedSize,
+        isDirectory: e.isDirectory,
+        isEncrypted: enc?.isEncrypted ?? false,
+        encryptionMethod: enc?.encryptionMethod ?? 'none',
+      };
+    }),
     totalCompressed,
     totalUncompressed,
-    warnings: entries.length > 500 ? [`Showing full tree (${entries.length} entries); Markdown lists first 500.`] : [],
+    hasEncryptedEntries,
+    warnings,
     markdownExport: buildSafeMarkdownExport({
       fileName,
       format: 'zip-archive',

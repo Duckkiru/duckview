@@ -10,6 +10,7 @@ export type ViewerKind =
   | 'pdf'
   | 'svg'
   | 'archive'
+  | 'xapk'
   | 'sqlite'
   | 'epub'
   | 'notebook'
@@ -17,6 +18,7 @@ export type ViewerKind =
   | 'font'
   | 'email'
   | 'cert'
+  | 'encrypted'
   | 'text'
   | 'hex';
 
@@ -125,6 +127,8 @@ export interface ArchiveEntryInfo {
   compressedSize: number;
   uncompressedSize: number;
   isDirectory: boolean;
+  isEncrypted?: boolean;
+  encryptionMethod?: 'none' | 'zipcrypto' | 'aes-128' | 'aes-192' | 'aes-256';
 }
 
 export interface ArchivePayload {
@@ -132,6 +136,103 @@ export interface ArchivePayload {
   entries: ArchiveEntryInfo[];
   totalCompressed: number;
   totalUncompressed: number;
+  hasEncryptedEntries?: boolean;
+  warnings: string[];
+  markdownExport?: SafeMarkdownExport;
+}
+
+export type XapkPackageFormat = 'xapk' | 'apkm' | 'apks' | 'aab' | 'apk';
+
+export type XapkEntryCategory =
+  | 'manifest'
+  | 'apk'
+  | 'obb'
+  | 'dex'
+  | 'res'
+  | 'native'
+  | 'asset'
+  | 'signature'
+  | 'icon'
+  | 'other';
+
+export interface XapkSplitInfo {
+  id: string;
+  file: string;
+  size?: number;
+}
+
+export interface XapkObbInfo {
+  file: string;
+  id: string;
+  installLocation?: string;
+  installPath?: string;
+  size?: number;
+}
+
+export interface XapkEntryInfo {
+  path: string;
+  compressedSize: number;
+  uncompressedSize: number;
+  isDirectory: boolean;
+  isEncrypted: boolean;
+  category: XapkEntryCategory;
+}
+
+export interface XapkPayload {
+  kind: 'xapk';
+  packageFormat: XapkPackageFormat;
+  appName?: string;
+  packageName?: string;
+  versionName?: string;
+  versionCode?: string;
+  minSdk?: string;
+  targetSdk?: string;
+  totalSize: number;
+  declaredTotalSize?: number;
+  iconDataUri?: string;
+  permissions: string[];
+  splitApks: XapkSplitInfo[];
+  expansions: XapkObbInfo[];
+  locales: string[];
+  nativeAbis: string[];
+  arscMetadata: Record<string, string>;
+  entries: XapkEntryInfo[];
+  totalCompressed: number;
+  totalUncompressed: number;
+  hasEncryptedEntries: boolean;
+  encryptedEntryCount: number;
+  hasBinaryAndroidManifest: boolean;
+  hasDexFiles: boolean;
+  dexCount: number;
+  manifestWarning?: string;
+  warnings: string[];
+  markdownExport?: SafeMarkdownExport;
+}
+
+export type EncryptedFormatKind =
+  | 'openpgp-binary'
+  | 'openpgp-armored'
+  | 'age'
+  | 'keepass'
+  | 'generic-encrypted';
+
+export interface EncryptedMetadataItem {
+  label: string;
+  value: string;
+}
+
+export interface EncryptedPayload {
+  kind: 'encrypted';
+  formatKind: EncryptedFormatKind;
+  formatLabel: string;
+  locked: boolean;
+  fileSize: number;
+  entropy: number;
+  entropyLevel: 'high' | 'medium' | 'low';
+  summary: string;
+  metadata: EncryptedMetadataItem[];
+  headerPreview?: string;
+  securityNote: string;
   warnings: string[];
   markdownExport?: SafeMarkdownExport;
 }
@@ -283,6 +384,7 @@ export type ViewerPayload =
   | PdfPayload
   | SvgPayload
   | ArchivePayload
+  | XapkPayload
   | SqlitePayload
   | EpubPayload
   | NotebookPayload
@@ -290,6 +392,7 @@ export type ViewerPayload =
   | FontPayload
   | EmailPayload
   | CertPayload
+  | EncryptedPayload
   | TextPayload
   | HexPayload;
 
@@ -310,7 +413,7 @@ export type HostToWebviewMessage =
   | { type: 'status'; state: 'loading' | 'queued' | 'error' | 'blocked'; message: string; detail?: string; canOpenAsHex?: boolean }
   | { type: 'hexChunk'; requestId: string; chunk: HexChunkData }
   | { type: 'spreadsheetPage'; requestId: string; sheetIndex: number; startRow: number; rows: SpreadsheetCell[][]; totalRows: number; sheets?: SpreadsheetSheetSummary[] }
-  | { type: 'archiveFilePreview'; requestId: string; entryPath: string; contentType: 'text' | 'image' | 'binary'; content: string; truncated?: boolean }
+  | { type: 'archiveFilePreview'; requestId: string; entryPath: string; contentType: 'text' | 'image' | 'binary'; content: string; truncated?: boolean; passwordRequired?: boolean; wrongPassword?: boolean }
   | { type: 'archiveUpdated'; entries: ArchiveEntryInfo[]; totalCompressed: number; totalUncompressed: number }
   | { type: 'saved'; message: string; savedPath?: string }
   | { type: 'dirtyState'; dirty: boolean }
@@ -328,7 +431,7 @@ export type WebviewToHostMessage =
   | { type: 'updateWordHtml'; html: string }
   | { type: 'updatePresentationSlides'; slides: PresentationSlide[] }
   | { type: 'pdfEdit'; op: 'rotate' | 'delete' | 'move' | 'annotate' | 'extract'; pageIndex: number; deltaDegrees?: 90 | -90 | 180; toIndex?: number; text?: string }
-  | { type: 'requestArchiveEntry'; requestId: string; entryPath: string }
+  | { type: 'requestArchiveEntry'; requestId: string; entryPath: string; password?: string }
   | { type: 'archiveMutate'; op: 'delete' | 'rename' | 'addFromDisk' | 'extractAll' | 'extractEntry'; entryPath?: string; newPath?: string }
   | { type: 'updateSqliteBytes'; dbBase64: string }
   | { type: 'updateTextContent'; content: string }

@@ -23,6 +23,8 @@ import { parseIpynbToPayload } from '../adapters/ipynbAdapter';
 import { parseEmlToPayload } from '../adapters/emailAdapter';
 import { parseCalendarOrVcardToPayload } from '../adapters/calendarAdapter';
 import { parseCertificateToPayload } from '../adapters/certAdapter';
+import { inspectEncryptedFile } from '../adapters/encryptedAdapter';
+import { parseXapkToPayload, previewXapkEntry } from '../adapters/xapkAdapter';
 import {
   parseSvgToPayload,
   parseTextToPayload,
@@ -30,13 +32,23 @@ import {
   previewZipEntryInMemory,
 } from '../adapters/svgAndTextAdapter';
 import { DEFAULT_ARCHIVE_LIMITS, type ArchiveGuardLimits } from '../core/archiveGuard';
+import { SecretBuffer } from '../core/secretBuffer';
 import { DEFAULT_SPREADSHEET_LIMITS, type SpreadsheetGuardLimits } from '../core/spreadsheetGuard';
+import {
+  ZipPasswordError,
+  decryptAndUnzipEntry,
+  listZipEntriesWithEncryption,
+} from '../core/zipDecrypt';
+import { detectAndDecodeBuffer } from '../core/encodingDetector';
+import { buildSafeSvgImgDataUri } from '../core/sanitizer';
+import { decodeAndValidateXmlBytes } from '../core/xmlGuard';
+import { extname } from 'node:path';
 import type { ViewerPayload } from '../core/protocol';
 
 export type WorkerRequest =
   | {
       op: 'parseFile';
-      kind: 'spreadsheet' | 'word' | 'presentation' | 'svg' | 'archive' | 'epub' | 'notebook' | 'email' | 'cert' | 'text';
+      kind: 'spreadsheet' | 'word' | 'presentation' | 'svg' | 'archive' | 'xapk' | 'epub' | 'notebook' | 'email' | 'cert' | 'encrypted' | 'text';
       bytes: Uint8Array;
       fileName: string;
       extension: string;
@@ -49,6 +61,8 @@ export type WorkerRequest =
       op: 'previewZipEntry';
       bytes: Uint8Array;
       entryPath: string;
+      isXapk?: boolean;
+      passwordBytes?: Uint8Array;
       archiveLimits?: Partial<ArchiveGuardLimits>;
     };
 
@@ -69,6 +83,86 @@ async function handleRequest(req: WorkerRequest): Promise<unknown> {
   };
 
   if (req.op === 'previewZipEntry') {
+    if (req.isXapk) {
+      return previewXapkEntry(req.bytes, req.entryPath, archiveLimits);
+    }
+
+    // Check if entry is password-encrypted before plain unzip
+    let entryMeta: ReturnType<typeof listZipEntriesWithEncryption>[number] | undefined;
+    try {
+      entryMeta = listZipEntriesWithEncryption(req.bytes).find((e) => e.path === req.entryPath);
+    } catch {
+      entryMeta = undefined;
+    }
+
+    if (entryMeta?.isEncrypted) {
+      if (!req.passwordBytes || req.passwordBytes.byteLength === 0) {
+        return {
+          contentType: 'binary',
+          content: `Entry "${req.entryPath}" is encrypted (${entryMeta.encryptionMethod}). Enter password to decrypt in memory.`,
+          truncated: false,
+          passwordRequired: true,
+        };
+      }
+
+      const secret = new SecretBuffer(req.passwordBytes);
+      req.passwordBytes.fill(0);
+      try {
+        const data = await decryptAndUnzipEntry(req.bytes, req.entryPath, secret, archiveLimits);
+        const ext = extname(req.entryPath).toLowerCase();
+        if (ext === '.svg') {
+          const { text } = decodeAndValidateXmlBytes(data);
+          return { contentType: 'image', content: buildSafeSvgImgDataUri(text), truncated: false };
+        }
+        const imgMime: Record<string, string> = {
+          '.png': 'image/png',
+          '.jpg': 'image/jpeg',
+          '.jpeg': 'image/jpeg',
+          '.gif': 'image/gif',
+          '.webp': 'image/webp',
+        };
+        if (imgMime[ext] && data.byteLength <= 5 * 1024 * 1024) {
+          return {
+            contentType: 'image',
+            content: `data:${imgMime[ext]};base64,${Buffer.from(data).toString('base64')}`,
+            truncated: false,
+          };
+        }
+        const maxPreview = 256 * 1024;
+        const truncated = data.byteLength > maxPreview;
+        const slice = truncated ? data.subarray(0, maxPreview) : data;
+        let hasNull = false;
+        for (let i = 0; i < Math.min(slice.byteLength, 512); i++) {
+          if (slice[i] === 0) {
+            hasNull = true;
+            break;
+          }
+        }
+        if (hasNull && !(slice[0] === 0xff && slice[1] === 0xfe) && !(slice[0] === 0xfe && slice[1] === 0xff)) {
+          return {
+            contentType: 'binary',
+            content: `Decrypted binary entry (${data.byteLength} bytes).`,
+            truncated,
+          };
+        }
+        const { text } = detectAndDecodeBuffer(slice);
+        return { contentType: 'text', content: text, truncated };
+      } catch (err) {
+        if (err instanceof ZipPasswordError) {
+          return {
+            contentType: 'binary',
+            content: err.message,
+            truncated: false,
+            passwordRequired: true,
+            wrongPassword: true,
+          };
+        }
+        throw err;
+      } finally {
+        secret.zeroOut();
+      }
+    }
+
     return previewZipEntryInMemory(req.bytes, req.entryPath, archiveLimits);
   }
 
@@ -151,6 +245,20 @@ async function handleRequest(req: WorkerRequest): Promise<unknown> {
       ? parseTarOrGzToPayload(req.bytes, req.fileName, ext, hash, archiveLimits)
       : parseZipListingToPayload(req.bytes, req.fileName, hash, archiveLimits);
     return { payload, sha256Short: hash } satisfies WorkerParseResponse;
+  }
+
+  if (req.kind === 'xapk') {
+    return {
+      payload: parseXapkToPayload(req.bytes, req.fileName, ext, hash, archiveLimits),
+      sha256Short: hash,
+    } satisfies WorkerParseResponse;
+  }
+
+  if (req.kind === 'encrypted') {
+    return {
+      payload: inspectEncryptedFile(req.bytes, req.fileName, ext, hash),
+      sha256Short: hash,
+    } satisfies WorkerParseResponse;
   }
 
   if (req.kind === 'epub') {

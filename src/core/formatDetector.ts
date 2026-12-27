@@ -20,7 +20,9 @@ const WORD_EXTS = new Set(['.docx', '.docm', '.doc', '.odt', '.rtf']);
 const PRESENTATION_EXTS = new Set(['.pptx', '.pptm', '.ppt', '.odp']);
 const PDF_EXTS = new Set(['.pdf']);
 const SVG_EXTS = new Set(['.svg']);
-const ARCHIVE_EXTS = new Set(['.zip', '.jar', '.war', '.apk', '.ipa', '.whl', '.vsix', '.nupkg', '.tar', '.gz', '.tgz']);
+const ARCHIVE_EXTS = new Set(['.zip', '.jar', '.war', '.ipa', '.whl', '.vsix', '.nupkg', '.tar', '.gz', '.tgz']);
+const XAPK_EXTS = new Set(['.xapk', '.apkm', '.apks', '.aab', '.apk']);
+const ENCRYPTED_EXTS = new Set(['.gpg', '.pgp', '.asc', '.age', '.enc', '.aes', '.vault', '.kdbx', '.kdb']);
 const SQLITE_EXTS = new Set(['.sqlite', '.sqlite3', '.db']);
 const EPUB_EXTS = new Set(['.epub']);
 const NOTEBOOK_EXTS = new Set(['.ipynb']);
@@ -67,6 +69,26 @@ function looksLikeRtf(headBytes: Uint8Array): boolean {
   return sample.startsWith('{\\rtf');
 }
 
+function looksLikeEncryptedMagic(headBytes: Uint8Array): boolean {
+  if (headBytes.byteLength >= 8) {
+    // KeePass KDBX 03 D9 A2 9A 67 FB 4B B5
+    if (
+      headBytes[0] === 0x03 &&
+      headBytes[1] === 0xd9 &&
+      headBytes[2] === 0xa2 &&
+      headBytes[3] === 0x9a &&
+      headBytes[4] === 0x67 &&
+      headBytes[5] === 0xfb &&
+      headBytes[6] === 0x4b &&
+      headBytes[7] === 0xb5
+    ) {
+      return true;
+    }
+  }
+  const headText = Buffer.from(headBytes.subarray(0, Math.min(headBytes.length, 64))).toString('utf8');
+  return headText.startsWith('age-encryption.org/v1') || /^-----BEGIN PGP (?:MESSAGE|PRIVATE KEY BLOCK)/m.test(headText);
+}
+
 export async function detectFileFormat(
   fileName: string,
   headBytes: Uint8Array,
@@ -91,6 +113,10 @@ export async function detectFileFormat(
 
   if (isSqlite || SQLITE_EXTS.has(extension)) {
     viewerKind = 'sqlite';
+  } else if (XAPK_EXTS.has(extension)) {
+    viewerKind = 'xapk';
+  } else if (ENCRYPTED_EXTS.has(extension) || looksLikeEncryptedMagic(headBytes)) {
+    viewerKind = 'encrypted';
   } else if (EPUB_EXTS.has(extension) || detectedMime === 'application/epub+zip') {
     viewerKind = 'epub';
   } else if (NOTEBOOK_EXTS.has(extension)) {
@@ -174,6 +200,9 @@ export async function detectFileFormat(
     ) {
       availableViews.push('archive');
     }
+  }
+  if (viewerKind === 'xapk') {
+    availableViews.push('archive');
   }
   if (viewerKind === 'svg' || (viewerKind === 'spreadsheet' && (extension === '.csv' || extension === '.tsv'))) {
     availableViews.push('text');

@@ -11,6 +11,7 @@ const PresentationViewer = lazy(() => import('./viewers/PresentationViewer'));
 const PdfViewer = lazy(() => import('./viewers/PdfViewer'));
 const SvgViewer = lazy(() => import('./viewers/SvgViewer'));
 const ArchiveViewer = lazy(() => import('./viewers/ArchiveViewer'));
+const XapkViewer = lazy(() => import('./viewers/XapkViewer'));
 const SqliteViewer = lazy(() => import('./viewers/SqliteViewer'));
 const EpubViewer = lazy(() => import('./viewers/EpubViewer'));
 const NotebookViewer = lazy(() => import('./viewers/NotebookViewer'));
@@ -18,6 +19,7 @@ const MediaViewer = lazy(() => import('./viewers/MediaViewer'));
 const FontViewer = lazy(() => import('./viewers/FontViewer'));
 const EmailViewer = lazy(() => import('./viewers/EmailViewer'));
 const CertViewer = lazy(() => import('./viewers/CertViewer'));
+const EncryptedViewer = lazy(() => import('./viewers/EncryptedViewer'));
 const TextViewer = lazy(() => import('./viewers/TextViewer'));
 const HexViewer = lazy(() => import('./viewers/HexViewer'));
 
@@ -35,6 +37,7 @@ const VIEW_LABELS: Record<ViewerKind, string> = {
   pdf: 'PDF',
   svg: 'SVG',
   archive: 'ZIP',
+  xapk: 'App',
   sqlite: 'DB',
   epub: 'EPUB',
   notebook: 'NB',
@@ -42,6 +45,7 @@ const VIEW_LABELS: Record<ViewerKind, string> = {
   font: 'Font',
   email: 'Mail',
   cert: 'Cert',
+  encrypted: 'Lock',
   text: 'Text',
   hex: 'Hex',
 };
@@ -312,6 +316,9 @@ export default function App() {
               {payload.kind === 'archive' && (
                 <ArchiveViewer payload={payload} canEdit={Boolean(metadata?.isWorkspaceTrusted)} />
               )}
+              {payload.kind === 'xapk' && (
+                <XapkViewer payload={payload} onOpenHex={() => switchView('hex')} />
+              )}
               {payload.kind === 'sqlite' && (
                 <SqliteViewer payload={payload} canEdit={Boolean(metadata?.isWorkspaceTrusted)} />
               )}
@@ -321,6 +328,9 @@ export default function App() {
               {payload.kind === 'font' && <FontViewer payload={payload} />}
               {payload.kind === 'email' && <EmailViewer payload={payload} />}
               {payload.kind === 'cert' && <CertViewer payload={payload} />}
+              {payload.kind === 'encrypted' && (
+                <EncryptedViewer payload={payload} onOpenHex={() => switchView('hex')} />
+              )}
               {payload.kind === 'text' && (
                 <TextViewer payload={payload} canEdit={Boolean(metadata?.isWorkspaceTrusted)} />
               )}

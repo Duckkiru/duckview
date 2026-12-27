@@ -17,9 +17,11 @@ Extension xem, sửa và quản lý nhiều định dạng file trực tiếp tr
 | **Excel / Bảng tính** | `.xlsx`, `.xlsm`, `.xls`, `.xlsb`, `.ods`, `.csv`, `.tsv`, `.parquet` | Xem đẹp như Excel, sửa ô, thêm/xóa dòng–cột–sheet, sắp xếp, tìm & thay thế, lọc nhanh, lưu `.xlsx`/`.csv`/`.tsv` |
 | **Word / Văn bản** | `.docx`, `.docm`, `.doc`, `.odt`, `.rtf` | Đọc sạch, soạn thảo (B/I/U, H1/H2, List, Bảng), xem layout gốc, lưu `.docx`/`.rtf` |
 | **PowerPoint / Slide** | `.pptx`, `.pptm`, `.ppt`, `.odp` | Xem/sửa tiêu đề, nội dung, ghi chú diễn giả, ảnh, thêm/nhân bản/xóa/đổi thứ tự slide, **Present Mode**, lưu `.pptx` |
-| **PDF** | `.pdf` | Xem trang, zoom, xoay, đổi thứ tự, xóa trang, thêm ghi chú, tách trang ra PDF mới |
+| **PDF** | `.pdf` | Xem trang (hỗ trợ **nhập mật khẩu PDF** trong bộ nhớ), zoom, xoay, đổi thứ tự, xóa trang, thêm ghi chú, tách trang ra PDF mới |
 | **Cơ sở dữ liệu** | `.sqlite`, `.sqlite3`, `.db` | Duyệt bảng, chạy SQL (`Ctrl+Enter`), mặc định chỉ đọc, mở khóa sửa/xóa dòng khi cần |
-| **File nén** | `.zip`, `.jar`, `.war`, `.apk`, `.ipa`, `.whl`, `.vsix`, `.tar`, `.gz`, `.tgz` | Xem trước file bên trong, thêm/đổi tên/xóa/giải nén an toàn (ZIP) |
+| **File nén** | `.zip`, `.jar`, `.war`, `.ipa`, `.whl`, `.vsix`, `.tar`, `.gz`, `.tgz` | Xem trước file bên trong (hỗ trợ **nhập mật khẩu giải mã ZIP: ZipCrypto & AES-128/192/256** ngay trong bộ nhớ), thêm/đổi tên/xóa/giải nén an toàn |
+| **Gói app Android** | `.xapk`, `.apkm`, `.apks`, `.aab`, `.apk` | Hiện thẻ thông tin app (icon, tên, package, version, SDK, permissions, split APK, OBB), duyệt & xem trước file con |
+| **File mã hóa** | `.gpg`, `.pgp`, `.asc`, `.age`, `.kdbx`, `.kdb`, `.enc`, `.aes`, `.vault` | Kiểm tra header mã hóa (OpenPGP, age, KeePass), thanh **Shannon Entropy** & nút mở Hex Viewer |
 | **Sách & Notebook** | `.epub`, `.ipynb` | Đọc chương EPUB trong iframe cô lập, xem cell/output Jupyter Notebook |
 | **Ảnh, Âm thanh & Video** | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.bmp`, `.ico`, `.tiff`, `.tif`, `.mp3`, `.wav`, `.ogg`, `.flac`, `.m4a`, `.aac`, `.mp4`, `.webm`, `.mov`, `.mkv` | Zoom ảnh + xem EXIF/GPS, phát audio/video trực tiếp (chỉnh tốc độ `0.5×–2×`) |
 | **Font chữ** | `.ttf`, `.otf`, `.woff`, `.woff2` | Gõ thử tiếng Việt đủ cỡ, bảng glyph Unicode, metadata font |

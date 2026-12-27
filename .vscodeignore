@@ -3,6 +3,9 @@
 src/**
 test/**
 scripts/**
+.github/**
+install.ps1
+install.sh
 node_modules/**
 .gitignore
 eslint.config.mjs
