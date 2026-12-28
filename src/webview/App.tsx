@@ -251,9 +251,6 @@ export default function App() {
             {!metadata.isWorkspaceTrusted && (
               <span className="ufv-badge ufv-badge-warn">Read-Only</span>
             )}
-          </div>
-
-          <div className="ufv-actions-group">
             {isEditableViewer && (
               <div className="ufv-seg ufv-mode-seg" title="Chế độ mở an toàn: luôn đọc trước khi sửa">
                 <button
@@ -273,7 +270,9 @@ export default function App() {
                 </button>
               </div>
             )}
+          </div>
 
+          <div className="ufv-actions-group">
             {metadata.availableViews.length > 1 && (
               <div className="ufv-seg">
                 {metadata.availableViews.map((v) => (

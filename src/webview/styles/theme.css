@@ -1448,6 +1448,8 @@ body,
 
 .ufv-mode-seg {
   border-color: var(--ufv-border);
+  margin-left: 4px;
+  flex-shrink: 0;
 }
 
 .ufv-seg-btn-edit-active {
