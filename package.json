@@ -2,7 +2,7 @@
   "name": "duckview",
   "displayName": "DuckView",
   "description": "Xem, sửa và xuất Markdown an toàn cho Excel, Word, PowerPoint, PDF, SQLite, Archive, EPUB, Media, Font, Email, Cert và mọi file nhị phân ngay trong Antigravity IDE, VS Code, Cursor & Windsurf.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "duckkiru",
   "author": {
     "name": "Duckkiru",

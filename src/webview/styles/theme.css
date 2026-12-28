@@ -1900,3 +1900,143 @@ body,
   font-size: 12px;
   text-decoration: underline;
 }
+
+/* v0.4.1 Interactive ERD Designer */
+.ufv-erd-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ufv-erd-canvas-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--ufv-bg);
+  background-image: radial-gradient(var(--ufv-grid-line) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.ufv-erd-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  user-select: none;
+}
+
+.ufv-erd-svg:active {
+  cursor: grabbing;
+}
+
+.ufv-erd-bg-hit {
+  fill: transparent;
+}
+
+.ufv-erd-node {
+  cursor: move;
+  transition: opacity 0.14s ease;
+}
+
+.ufv-erd-node-dim {
+  opacity: 0.25;
+}
+
+.ufv-erd-card {
+  fill: var(--ufv-surface-elevated);
+  stroke: var(--ufv-border);
+  stroke-width: 1.25;
+}
+
+.ufv-erd-node-selected .ufv-erd-card {
+  stroke: var(--ufv-accent);
+  stroke-width: 2.25;
+}
+
+.ufv-erd-node-match .ufv-erd-card {
+  stroke: var(--ufv-dirty);
+  stroke-width: 2;
+}
+
+.ufv-erd-head-table {
+  fill: rgba(168, 85, 247, 0.22);
+}
+
+.ufv-erd-head-view {
+  fill: rgba(14, 165, 233, 0.22);
+}
+
+:root[data-ufv-theme="light"] .ufv-erd-head-table {
+  fill: rgba(126, 34, 206, 0.12);
+}
+
+:root[data-ufv-theme="light"] .ufv-erd-head-view {
+  fill: rgba(3, 105, 161, 0.12);
+}
+
+.ufv-erd-title {
+  fill: var(--ufv-fg);
+  font-family: var(--ufv-mono);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ufv-erd-count {
+  fill: var(--ufv-muted);
+  font-family: var(--ufv-mono);
+  font-size: 10.5px;
+}
+
+.ufv-erd-col-badge {
+  font-family: var(--ufv-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.ufv-erd-pk {
+  fill: var(--ufv-dirty);
+}
+
+.ufv-erd-fk {
+  fill: var(--ufv-accent);
+}
+
+.ufv-erd-col-name {
+  fill: var(--ufv-fg);
+  font-family: var(--ufv-mono);
+  font-size: 11px;
+}
+
+.ufv-erd-col-type {
+  fill: var(--ufv-muted);
+  font-family: var(--ufv-mono);
+  font-size: 10px;
+}
+
+.ufv-erd-edge {
+  fill: none;
+  stroke: var(--ufv-muted);
+  stroke-width: 1.4;
+  opacity: 0.55;
+  transition: opacity 0.14s ease, stroke 0.14s ease;
+}
+
+.ufv-erd-edge-active {
+  stroke: var(--ufv-accent);
+  stroke-width: 2.2;
+  opacity: 1;
+}
+
+.ufv-erd-edge-dim {
+  opacity: 0.1;
+}
+
+.ufv-erd-arrow-head {
+  fill: var(--ufv-muted);
+}
+
+.ufv-erd-arrow-head-active {
+  fill: var(--ufv-accent);
+}

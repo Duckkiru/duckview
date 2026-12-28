@@ -494,8 +494,8 @@ export default function App() {
               <strong>Save (Ctrl+S)</strong> và hệ thống tự tạo file sao lưu <code>.bak</code> lần đầu.
             </p>
             <p className="ufv-meta-muted ufv-wrap-badge">
-              Hộp thoại này chỉ hỏi 1 lần cho tab đang mở. Lưu ý: tính năng Sửa/Ghi đang ở giai đoạn{' '}
-              <strong>Beta</strong> và chưa bật Hot Exit khi tắt đột ngột IDE.
+              Hộp thoại này chỉ hỏi 1 lần cho tab đang mở. Tính năng Sửa/Ghi có nhãn{' '}
+              <strong>Beta</strong> và đã hỗ trợ <strong>Hot Exit</strong> (giữ bản nháp khi đóng/mở lại IDE).
             </p>
             <div className="ufv-modal-actions">
               <button className="ufv-btn" onClick={() => setShowEditConfirm(false)}>

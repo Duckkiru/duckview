@@ -38,6 +38,7 @@ export interface FileMetadata {
   editMode?: EditMode;
   editLockReason?: string;
   confirmBeforeEdit?: boolean;
+  hotExitRestored?: boolean;
   isLegacyFormat?: boolean;
   saveTargetExt?: string;
   canDirectSave: boolean;
@@ -306,6 +307,38 @@ export interface SqliteWritableOpsDto {
   canDelete: boolean;
 }
 
+export interface SqliteErdColumnDto {
+  name: string;
+  type: string;
+  isPk: boolean;
+  isFk: boolean;
+  notNull: boolean;
+}
+
+export interface SqliteErdTableDto {
+  name: string;
+  type: 'table' | 'view';
+  rowCount: number;
+  isWithoutRowid: boolean;
+  columns: SqliteErdColumnDto[];
+}
+
+export interface SqliteErdEdgeDto {
+  id: string;
+  fromTable: string;
+  fromColumn: string;
+  toTable: string;
+  toColumn: string;
+  onDelete?: string;
+  onUpdate?: string;
+  isSelfRef: boolean;
+}
+
+export interface SqliteErdData {
+  tables: SqliteErdTableDto[];
+  edges: SqliteErdEdgeDto[];
+}
+
 export interface SqliteStructureInfo {
   name: string;
   objectType: 'table' | 'view';
@@ -438,7 +471,7 @@ export interface SqlDumpIndexDto {
 export interface SqlDumpPayload {
   kind: 'sqlDump';
   fileName: string;
-  dialect: 'mysql-mariadb' | 'sqlite' | 'unknown';
+  dialect: 'mysql-mariadb' | 'sqlite' | 'postgresql' | 'unknown';
   dialectNote: string;
   serverVersion?: string;
   dumpToolVersion?: string;
@@ -636,6 +669,7 @@ export type HostToWebviewMessage =
   | { type: 'siblingTabSaved'; message: string }
   | { type: 'sqliteOverview'; overview: SqliteOverviewInfo }
   | { type: 'sqliteStructure'; structure: SqliteStructureInfo }
+  | { type: 'sqliteErdResult'; data?: SqliteErdData; error?: string }
   | { type: 'sqliteBrowseResult'; data: SqliteBrowseData }
   | { type: 'sqliteSqlResult'; queryId: string; data?: SqliteSqlData; error?: string; cancelled?: boolean }
   | { type: 'sqliteMutationResult'; op: string; rowsModified: number; totalChangesDelta: number; hasTriggers: boolean; warning?: string; error?: string }
@@ -665,6 +699,7 @@ export type WebviewToHostMessage =
   | { type: 'setEditMode'; mode: EditMode; skipConfirm?: boolean }
   | { type: 'sqliteGetOverview' }
   | { type: 'sqliteGetStructure'; name: string }
+  | { type: 'sqliteGetErd' }
   | { type: 'sqliteBrowse'; table: string; offset?: number; limit?: number; filter?: string; sortCol?: string; sortAsc?: boolean }
   | { type: 'sqliteRunSql'; queryId: string; sql: string; maxRows?: number }
   | { type: 'sqliteCancelSql'; queryId: string }

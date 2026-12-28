@@ -6,7 +6,7 @@ import { buildSafeMarkdownExport, escapeMarkdownTableCell, escapeUntrustedMarkdo
 import type { SafeMarkdownExport } from '../core/protocol';
 import { isWithoutRowidTable, stripSqlCommentsAndStrings } from '../core/sqliteHelpers';
 
-export type SqlDumpDialect = 'mysql-mariadb' | 'sqlite' | 'unknown';
+export type SqlDumpDialect = 'mysql-mariadb' | 'sqlite' | 'postgresql' | 'unknown';
 
 export interface SqlDumpColumn {
   name: string;
@@ -171,6 +171,7 @@ function detectHeaderInfo(sql: string): HeaderInfo {
   const head = sql.slice(0, 32_768);
   let mysqlScore = 0;
   let sqliteScore = 0;
+  let pgScore = 0;
   let postgresDetected = false;
   let serverVersion: string | undefined;
   let dumpToolVersion: string | undefined;
@@ -179,6 +180,27 @@ function detectHeaderInfo(sql: string): HeaderInfo {
 
   if (/PostgreSQL\s+database\s+dump|\bpg_dump\b|SET\s+statement_timeout\s*=/i.test(head)) {
     postgresDetected = true;
+    pgScore += 5;
+  }
+  const pgVerMatch = head.match(/--\s*Dumped\s+from\s+database\s+version\s+([0-9][0-9A-Za-z._-]*)/i);
+  if (pgVerMatch) {
+    postgresDetected = true;
+    pgScore += 4;
+    serverVersion = `PostgreSQL ${pgVerMatch[1]}`;
+  }
+  const pgDumpToolMatch = head.match(/--\s*Dumped\s+by\s+pg_dump\s+version\s+([0-9][0-9A-Za-z._-]*)/i);
+  if (pgDumpToolMatch) {
+    postgresDetected = true;
+    pgScore += 3;
+    dumpToolVersion = `pg_dump ${pgDumpToolMatch[1]}`;
+  }
+  if (/\bSET\s+client_encoding\s*=\s*['"]([^'"]+)['"]/i.test(head)) {
+    const encMatch = head.match(/\bSET\s+client_encoding\s*=\s*['"]([^'"]+)['"]/i);
+    if (encMatch) charset = encMatch[1];
+    pgScore += 2;
+  }
+  if (/\bCOPY\s+\S+\s*\([^)]*\)\s*FROM\s+stdin\s*;/i.test(head) || /\b(?:BIG|SMALL)?SERIAL\b/i.test(head) || /\bALTER\s+TABLE\s+ONLY\b/i.test(head)) {
+    pgScore += 3;
   }
 
   const phpMyAdminMatch = head.match(/phpMyAdmin\s+SQL\s+Dump(?:\s+--\s*version\s+|\s+version\s+|\s+)([0-9][0-9A-Za-z._-]*)/i)
@@ -254,15 +276,17 @@ function detectHeaderInfo(sql: string): HeaderInfo {
   }
 
   const dialect: SqlDumpDialect =
-    mysqlScore > sqliteScore && mysqlScore >= 2
-      ? 'mysql-mariadb'
-      : sqliteScore > mysqlScore && sqliteScore >= 2
-        ? 'sqlite'
-        : 'unknown';
+    pgScore > mysqlScore && pgScore > sqliteScore && pgScore >= 3
+      ? 'postgresql'
+      : mysqlScore > sqliteScore && mysqlScore >= 2
+        ? 'mysql-mariadb'
+        : sqliteScore > mysqlScore && sqliteScore >= 2
+          ? 'sqlite'
+          : 'unknown';
 
   return {
     dialect,
-    serverVersion: serverVersion ?? (dialect === 'sqlite' ? 'SQLite' : undefined),
+    serverVersion: serverVersion ?? (dialect === 'sqlite' ? 'SQLite' : dialect === 'postgresql' ? 'PostgreSQL' : undefined),
     dumpToolVersion,
     charset,
     databaseName,
@@ -327,6 +351,29 @@ function splitSqlStatements(
       }
     }
 
+    // Handle PostgreSQL `COPY [schema.]table (...) FROM stdin; ... \.` at start of line
+    if (atLineStart && beginDepth === 0 && sql.slice(i, i + 5).toUpperCase() === 'COPY ') {
+      const copyHeaderEnd = sql.indexOf(';', i);
+      if (copyHeaderEnd !== -1 && /\bFROM\s+stdin\s*$/i.test(sql.slice(i, copyHeaderEnd).trim())) {
+        let endCopy = copyHeaderEnd + 1;
+        while (endCopy < sql.length) {
+          const lineStart = endCopy;
+          const nextNl = sql.indexOf('\n', lineStart);
+          const line = (nextNl === -1 ? sql.slice(lineStart) : sql.slice(lineStart, nextNl)).replace(/\r$/, '');
+          endCopy = nextNl === -1 ? sql.length : nextNl + 1;
+          if (line === '\\.') {
+            break;
+          }
+        }
+        pushStatement(endCopy);
+        if (truncated) return { statements, truncated };
+        i = endCopy;
+        start = i;
+        atLineStart = true;
+        continue;
+      }
+    }
+
     const ch = sql[i];
     const next = i + 1 < sql.length ? sql[i + 1] : '';
 
@@ -380,6 +427,19 @@ function splitSqlStatements(
         i++;
       }
       continue;
+    }
+
+    // PostgreSQL dollar-quoted string ($tag$ ... $tag$)
+    if (ch === '$') {
+      const tagMatch = sql.slice(i, i + 32).match(/^\$([A-Za-z_][A-Za-z0-9_]*)?\$/);
+      if (tagMatch) {
+        const tag = tagMatch[0];
+        const endTag = sql.indexOf(tag, i + tag.length);
+        if (endTag !== -1) {
+          i = endTag + tag.length;
+          continue;
+        }
+      }
     }
 
     // Single-quoted string
@@ -1053,7 +1113,10 @@ function parseCreateTable(
 
     const colType = extractColumnType(restRaw, opts.allowBackslashEscapes);
     const notNull = /\bNOT\s+NULL\b/i.test(restStripped);
-    const autoIncrement = /\bAUTO_?INCREMENT\b/i.test(restStripped);
+    const autoIncrement =
+      /\bAUTO_?INCREMENT\b/i.test(restStripped) ||
+      /\b(?:BIG|SMALL)?SERIAL\b/i.test(colType) ||
+      /\bGENERATED\s+(?:ALWAYS|BY\s+DEFAULT)\s+AS\s+IDENTITY\b/i.test(restStripped);
     const unique = /\bUNIQUE\b/i.test(restStripped);
     const isInlinePk = /\bPRIMARY\s+KEY\b/i.test(restStripped);
     const defaultValue = extractDefaultValue(restRaw, restStripped, opts.allowBackslashEscapes);
@@ -1181,7 +1244,7 @@ function parseAlterTable(
   indexes: SqlDumpIndex[],
 ): void {
   const headerMatch = stmt.match(
-    /^ALTER\s+TABLE\s+((?:`(?:``|[^`])*`|"(?:""|[^"])*"|\[[^\]]*\]|[^\s.(]+)(?:\s*\.\s*(?:`(?:``|[^`])*`|"(?:""|[^"])*"|\[[^\]]*\]|[^\s.(]+))?)\s+([\s\S]+)$/i,
+    /^ALTER\s+TABLE\s+(?:ONLY\s+)?((?:`(?:``|[^`])*`|"(?:""|[^"])*"|\[[^\]]*\]|[^\s.(]+)(?:\s*\.\s*(?:`(?:``|[^`])*`|"(?:""|[^"])*"|\[[^\]]*\]|[^\s.(]+))?)\s+([\s\S]+)$/i,
   );
   if (!headerMatch) return;
 
@@ -1199,8 +1262,8 @@ function parseAlterTable(
       preserveBacktickQuoted: false,
     });
 
-    // ADD PRIMARY KEY (...)
-    if (/^ADD\s+PRIMARY\s+KEY\b/i.test(actionStripped)) {
+    // ADD [CONSTRAINT name] PRIMARY KEY (...)
+    if (/^ADD\s+(?:CONSTRAINT\s+\S+\s+)?PRIMARY\s+KEY\b/i.test(actionStripped) || /^ADD\s+CONSTRAINT\b[\s\S]*\bPRIMARY\s+KEY\b/i.test(actionStripped)) {
       const pOpen = actionStripped.indexOf('(');
       const pClose = pOpen !== -1 ? findMatchingParen(action, pOpen, opts) : -1;
       if (pOpen !== -1 && pClose !== -1 && table) {
@@ -1228,8 +1291,8 @@ function parseAlterTable(
       continue;
     }
 
-    // ADD UNIQUE [KEY|INDEX] [name] (...)
-    if (/^ADD\s+UNIQUE\b/i.test(actionStripped)) {
+    // ADD [CONSTRAINT name] UNIQUE [KEY|INDEX] [name] (...)
+    if (/^ADD\s+(?:CONSTRAINT\s+\S+\s+)?UNIQUE\b/i.test(actionStripped)) {
       const pOpen = actionStripped.indexOf('(');
       const pClose = pOpen !== -1 ? findMatchingParen(action, pOpen, opts) : -1;
       if (pOpen !== -1 && pClose !== -1) {
@@ -1474,12 +1537,9 @@ export function parseSqlDump(
   }
 
   const header = detectHeaderInfo(rawSql);
-  if (header.postgresDetected) {
-    warnings.push('Phát hiện dấu hiệu PostgreSQL dump: trình phân tích hiện chỉ hỗ trợ tốt nhất cho MySQL/MariaDB và SQLite (PostgreSQL chỉ ở mức best-effort).');
-  }
 
   const dialectOpts = {
-    allowHashComments: header.dialect !== 'sqlite',
+    allowHashComments: header.dialect === 'mysql-mariadb' || header.dialect === 'unknown',
     allowBackslashEscapes: header.dialect !== 'sqlite',
     allowBracketIdents: header.dialect === 'sqlite',
   };
@@ -1573,7 +1633,7 @@ export function parseSqlDump(
         });
         const unique = /^CREATE\s+UNIQUE\b/i.test(idxStripped);
         const idxMatch = effective.match(
-          /^CREATE\s+(?:UNIQUE\s+)?(?:FULLTEXT\s+|SPATIAL\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?((?:`(?:``|[^`])*`|"(?:""|[^"])*"|\[[^\]]*\]|[^\s.(]+)(?:\s*\.\s*(?:`(?:``|[^`])*`|"(?:""|[^"])*"|\[[^\]]*\]|[^\s.(]+))?)\s+ON\s+((?:`(?:``|[^`])*`|"(?:""|[^"])*"|\[[^\]]*\]|[^\s.(]+)(?:\s*\.\s*(?:`(?:``|[^`])*`|"(?:""|[^"])*"|\[[^\]]*\]|[^\s.(]+))?)/i,
+          /^CREATE\s+(?:UNIQUE\s+)?(?:FULLTEXT\s+|SPATIAL\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?((?:`(?:``|[^`])*`|"(?:""|[^"])*"|\[[^\]]*\]|[^\s.(]+)(?:\s*\.\s*(?:`(?:``|[^`])*`|"(?:""|[^"])*"|\[[^\]]*\]|[^\s.(]+))?)\s+ON\s+(?:ONLY\s+)?((?:`(?:``|[^`])*`|"(?:""|[^"])*"|\[[^\]]*\]|[^\s.(]+)(?:\s*\.\s*(?:`(?:``|[^`])*`|"(?:""|[^"])*"|\[[^\]]*\]|[^\s.(]+))?)/i,
         );
         if (idxMatch) {
           const pOpen = idxStripped.indexOf('(', idxMatch[0].length);
@@ -1623,6 +1683,48 @@ export function parseSqlDump(
       continue;
     }
 
+    if (/^COPY\s+/i.test(effective)) {
+      const copyHeaderEnd = effective.indexOf(';');
+      if (copyHeaderEnd !== -1) {
+        const copyHead = effective.slice(0, copyHeaderEnd).trim();
+        const copyMatch = copyHead.match(
+          /^COPY\s+((?:`(?:``|[^`])*`|"(?:""|[^"])*"|[^\s.(]+)(?:\s*\.\s*(?:`(?:``|[^`])*`|"(?:""|[^"])*"|[^\s.(]+))?)(?:\s*\(([^)]+)\))?\s+FROM\s+stdin$/i,
+        );
+        if (copyMatch) {
+          const tableName = extractObjectName(copyMatch[1]);
+          const table = tableMap.get(tableName.toLowerCase());
+          if (table) {
+            if (copyMatch[2] && table.sampleRows.length === 0) {
+              table.sampleColumns = parseIdentList(copyMatch[2], dialectOpts);
+            }
+            const body = effective.slice(copyHeaderEnd + 1);
+            const lines = body.split(/\r?\n/);
+            for (const line of lines) {
+              if (!line) continue;
+              if (line === '\\.') break;
+              if (table.totalInsertedRowsSeen < MAX_INSERT_ROWS_COUNTED) {
+                table.totalInsertedRowsSeen++;
+              }
+              if (table.sampleRows.length < MAX_SAMPLE_ROWS_PER_TABLE) {
+                const rawFields = line.split('\t');
+                const row = rawFields.map((f) => {
+                  if (f === '\\N') return null;
+                  const decoded = f.replace(/\\([nrt\\])/g, (_m, ch: string) =>
+                    ch === 'n' ? '\n' : ch === 'r' ? '\r' : ch === 't' ? '\t' : '\\',
+                  );
+                  return decoded.length > MAX_CELL_CHARS ? decoded.slice(0, MAX_CELL_CHARS) + '…' : decoded;
+                });
+                table.sampleRows.push(row);
+              } else {
+                table.sampleTruncated = true;
+              }
+            }
+          }
+        }
+      }
+      continue;
+    }
+
     if (/^INSERT\s+/i.test(effective)) {
       parseInsertInto(effective, dialectOpts, tableMap, warnings, warnedMissingTables);
     }
@@ -1630,10 +1732,12 @@ export function parseSqlDump(
 
   const dialectNote =
     header.dialect === 'mysql-mariadb'
-      ? 'Hỗ trợ đầy đủ cú pháp dump MySQL / MariaDB (phpMyAdmin / XAMPP). PostgreSQL chỉ hỗ trợ best-effort.'
+      ? 'Hỗ trợ cú pháp dump MySQL / MariaDB (phpMyAdmin / XAMPP).'
       : header.dialect === 'sqlite'
-        ? 'Hỗ trợ đầy đủ cú pháp dump SQLite. PostgreSQL chỉ hỗ trợ best-effort.'
-        : 'Không nhận diện chắc chắn phương ngữ (đã quét theo chế độ tổng quát). Hỗ trợ chính: MySQL/MariaDB và SQLite; PostgreSQL chỉ best-effort.';
+        ? 'Hỗ trợ cú pháp dump SQLite.'
+        : header.dialect === 'postgresql'
+          ? 'Hỗ trợ cú pháp dump PostgreSQL (pg_dump: CREATE TABLE, SERIAL, ALTER TABLE ONLY, COPY FROM stdin, $$ triggers).'
+          : 'Không nhận diện chắc chắn phương ngữ (đã quét theo chế độ tổng quát). Hỗ trợ: MySQL/MariaDB, SQLite và PostgreSQL.';
 
   const basePayload: Omit<SqlDumpPayload, 'markdownExport'> = {
     kind: 'sqlDump',

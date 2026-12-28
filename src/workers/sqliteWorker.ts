@@ -257,11 +257,44 @@ export interface SqliteEditModeResult {
   queryOnly: boolean;
 }
 
+export interface SqliteErdColumn {
+  name: string;
+  type: string;
+  isPk: boolean;
+  isFk: boolean;
+  notNull: boolean;
+}
+
+export interface SqliteErdTable {
+  name: string;
+  type: SqliteObjectType;
+  rowCount: number;
+  isWithoutRowid: boolean;
+  columns: SqliteErdColumn[];
+}
+
+export interface SqliteErdEdge {
+  id: string;
+  fromTable: string;
+  fromColumn: string;
+  toTable: string;
+  toColumn: string;
+  onDelete?: string;
+  onUpdate?: string;
+  isSelfRef: boolean;
+}
+
+export interface SqliteErdResult {
+  tables: SqliteErdTable[];
+  edges: SqliteErdEdge[];
+}
+
 export type SqliteWorkerRequest =
   | { id: number | string; op: 'open'; bytes: Uint8Array; wasmPath: string }
   | { id: number | string; op: 'setEditMode'; enabled: boolean }
   | { id: number | string; op: 'getOverview' }
   | { id: number | string; op: 'getStructure'; name: string }
+  | { id: number | string; op: 'getErd' }
   | { id: number | string; op: 'browse'; name: string; options?: SqliteBrowseOptions }
   | { id: number | string; op: 'runSql'; sql: string; maxRows?: number }
   | ({ id: number | string; op: 'updateCell' } & SqliteUpdateCellParams)
@@ -655,6 +688,70 @@ export class SqliteEngine {
       triggers: meta.triggers,
       writableOps: this.computeWritableOps(meta.objectType, meta.triggers),
     };
+  }
+
+  getErd(): SqliteErdResult {
+    const db = this.requireDb();
+    const objectsRes = db.exec(
+      "SELECT name, type, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type, name COLLATE NOCASE;",
+    );
+    const tables: SqliteErdTable[] = [];
+    const edges: SqliteErdEdge[] = [];
+
+    for (const row of objectsRes[0]?.values ?? []) {
+      const name = String(row[0]);
+      const type: SqliteObjectType = String(row[1]) === 'view' ? 'view' : 'table';
+      const ddl = row[2] === null || row[2] === undefined ? null : String(row[2]);
+      const isWithoutRowid = type === 'table' && isWithoutRowidSql(ddl);
+      let rowCount = -1;
+      try {
+        rowCount = this.readScalarNumber(`SELECT COUNT(*) FROM ${quoteIdent(name)};`, -1);
+      } catch {
+        rowCount = -1;
+      }
+
+      const rawCols = this.readTableColumns(name);
+      const fkColSet = new Set<string>();
+      if (type === 'table') {
+        const fkRes = db.exec(`PRAGMA foreign_key_list(${quoteIdent(name)});`);
+        for (const fkRow of fkRes[0]?.values ?? []) {
+          const id = Number(fkRow[0]);
+          const seq = Number(fkRow[1]);
+          const toTable = String(fkRow[2]);
+          const fromColumn = String(fkRow[3]);
+          const toColumn = fkRow[4] === null || fkRow[4] === undefined ? 'id' : String(fkRow[4]);
+          const onUpdate = fkRow[5] ? String(fkRow[5]) : undefined;
+          const onDelete = fkRow[6] ? String(fkRow[6]) : undefined;
+          fkColSet.add(fromColumn.toLowerCase());
+          edges.push({
+            id: `${name}.${fromColumn}->${toTable}.${toColumn}#${id}_${seq}`,
+            fromTable: name,
+            fromColumn,
+            toTable,
+            toColumn,
+            onUpdate,
+            onDelete,
+            isSelfRef: name.toLowerCase() === toTable.toLowerCase(),
+          });
+        }
+      }
+
+      tables.push({
+        name,
+        type,
+        rowCount,
+        isWithoutRowid,
+        columns: rawCols.map((c) => ({
+          name: c.name,
+          type: c.type || 'ANY',
+          isPk: c.pk > 0,
+          isFk: fkColSet.has(c.name.toLowerCase()),
+          notNull: c.notNull,
+        })),
+      });
+    }
+
+    return { tables, edges };
   }
 
   browse(name: string, options: SqliteBrowseOptions = {}): SqliteBrowseResult {
@@ -1218,6 +1315,8 @@ async function dispatchWorkerRequest(req: SqliteWorkerRequest): Promise<unknown>
       return workerEngine.getOverview();
     case 'getStructure':
       return workerEngine.getStructure(req.name);
+    case 'getErd':
+      return workerEngine.getErd();
     case 'browse':
       return workerEngine.browse(req.name, req.options);
     case 'runSql':

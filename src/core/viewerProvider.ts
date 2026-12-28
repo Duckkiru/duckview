@@ -55,6 +55,7 @@ import {
   serializeWorkbookToXlsx,
 } from './serializers';
 import { buildSafeDbTableMarkdown } from './sqliteHelpers';
+import { deleteHotExitBackup, readHotExitBackup, writeHotExitBackup } from './hotExitStore';
 import { SqliteQueryCancelledError, SqliteWorkerClient } from './sqliteWorkerClient';
 import { WorkerOomOrCrashError, WorkerPool } from './workerPool';
 import type { WorkerParseResponse, WorkerRequest } from '../workers/parseWorker';
@@ -71,6 +72,7 @@ export interface SiblingSaveEvent {
 
 export interface UniversalDocument extends vscode.CustomDocument {
   readonly uri: vscode.Uri;
+  backupId?: string;
 }
 
 interface SessionResources {
@@ -172,10 +174,10 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
 
   async openCustomDocument(
     uri: vscode.Uri,
-    _openContext: vscode.CustomDocumentOpenContext,
+    openContext: vscode.CustomDocumentOpenContext,
     _token: vscode.CancellationToken,
   ): Promise<UniversalDocument> {
-    return { uri, dispose: () => {} };
+    return { uri, backupId: openContext.backupId, dispose: () => {} };
   }
 
   async saveCustomDocument(
@@ -204,6 +206,8 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     _cancellation: vscode.CancellationToken,
   ): Promise<void> {
     for (const session of this.getSessionsForUri(document.uri)) {
+      await deleteHotExitBackup(document.backupId);
+      document.backupId = undefined;
       session.dirty = false;
       session.pendingHexPatches = [];
       void session.panel.webview.postMessage({ type: 'dirtyState', dirty: false } satisfies HostToWebviewMessage);
@@ -216,14 +220,79 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
   }
 
   async backupCustomDocument(
-    _document: UniversalDocument,
+    document: UniversalDocument,
     context: vscode.CustomDocumentBackupContext,
     _cancellation: vscode.CancellationToken,
   ): Promise<vscode.CustomDocumentBackup> {
-    // Beta note: Hot Exit persistence across full IDE restarts is not yet enabled.
+    const candidates = this.getSessionsForUri(document.uri);
+    const session = candidates.find((s) => s.dirty) ?? candidates[0];
+    const destPath = context.destination.fsPath;
+    if (session?.dirty && session.lastMetadata && destPath) {
+      const kind = session.lastMetadata.viewerKind;
+      try {
+        if (kind === 'sqlite' && session.sqliteClient) {
+          const bytes = (await session.sqliteClient.call('exportBytes')) as Uint8Array;
+          await writeHotExitBackup(destPath, {
+            viewerKind: 'sqlite',
+            originalUri: document.uri.toString(),
+            bytesBase64: Buffer.from(bytes).toString('base64'),
+          });
+        } else if (kind === 'spreadsheet' && session.cachedWorkbook) {
+          await writeHotExitBackup(destPath, {
+            viewerKind: 'spreadsheet',
+            originalUri: document.uri.toString(),
+            workbook: session.cachedWorkbook,
+          });
+        } else if (kind === 'word' && session.cachedWordHtml !== undefined) {
+          await writeHotExitBackup(destPath, {
+            viewerKind: 'word',
+            originalUri: document.uri.toString(),
+            wordHtml: session.cachedWordHtml,
+          });
+        } else if (kind === 'presentation' && session.cachedSlides) {
+          await writeHotExitBackup(destPath, {
+            viewerKind: 'presentation',
+            originalUri: document.uri.toString(),
+            slides: session.cachedSlides,
+          });
+        } else if (kind === 'pdf' && session.cachedPdfBytes) {
+          await writeHotExitBackup(destPath, {
+            viewerKind: 'pdf',
+            originalUri: document.uri.toString(),
+            bytesBase64: Buffer.from(session.cachedPdfBytes).toString('base64'),
+          });
+        } else if (kind === 'archive' && session.cachedZipBytes) {
+          await writeHotExitBackup(destPath, {
+            viewerKind: 'archive',
+            originalUri: document.uri.toString(),
+            bytesBase64: Buffer.from(session.cachedZipBytes).toString('base64'),
+          });
+        } else if ((kind === 'text' || kind === 'svg') && session.cachedTextContent !== undefined) {
+          await writeHotExitBackup(destPath, {
+            viewerKind: kind,
+            originalUri: document.uri.toString(),
+            textContent: session.cachedTextContent,
+          });
+        } else if (kind === 'hex' && session.pendingHexPatches.length > 0) {
+          await writeHotExitBackup(destPath, {
+            viewerKind: 'hex',
+            originalUri: document.uri.toString(),
+            hexPatches: session.pendingHexPatches,
+          });
+        }
+        document.backupId = destPath;
+      } catch {
+        // Best-effort Hot Exit backup; never crash shutdown flow
+      }
+    }
     return {
-      id: context.destination.toString(),
-      delete: () => {},
+      id: destPath || context.destination.toString(),
+      delete: () => {
+        void deleteHotExitBackup(destPath);
+        if (document.backupId === destPath) {
+          document.backupId = undefined;
+        }
+      },
     };
   }
 
@@ -557,6 +626,13 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         session.leases.push(lease);
 
         const fullBytes = await accessor.readAll(SQLITE_WASM_CAP);
+        const hotBackup = document.backupId ? await readHotExitBackup(document.backupId) : null;
+        const initialDbBytes =
+          hotBackup?.viewerKind === 'sqlite' && hotBackup.bytesBase64
+            ? new Uint8Array(Buffer.from(hotBackup.bytesBase64, 'base64'))
+            : fullBytes;
+        const restoredFromHotExit = Boolean(hotBackup?.viewerKind === 'sqlite' && hotBackup.bytesBase64);
+
         const client = new SqliteWorkerClient(
           join(this.context.extensionPath, 'dist', 'workers', 'sqliteWorker.js'),
           join(this.context.extensionPath, 'dist', 'webview', 'sql-wasm.wasm'),
@@ -565,9 +641,14 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         session.sqliteClient = client;
 
         try {
-          await client.open(fullBytes);
+          await client.open(initialDbBytes);
           const overview = (await client.call('getOverview')) as SqliteOverviewInfo;
           const warnings: string[] = [];
+          if (restoredFromHotExit) {
+            metadata.hotExitRestored = true;
+            session.dirty = true;
+            warnings.push('Đã khôi phục bản nháp chưa lưu từ Hot Exit — bấm Ctrl+S để lưu xuống file.');
+          }
           if (hasActiveWalSidecar) {
             warnings.push(
               `Phát hiện file phụ (${walSidecars.map((s) => basename(s.path)).join(', ')}) khác 0 byte. Đã khóa chế độ Sửa để bảo vệ dữ liệu.`,
@@ -587,6 +668,9 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
               warnings,
             },
           });
+          if (restoredFromHotExit) {
+            post({ type: 'dirtyState', dirty: true });
+          }
         } catch (err) {
           await client.dispose();
           session.sqliteClient = undefined;
@@ -701,7 +785,100 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           session.lastMarkdownExport = resp.payload.markdownExport;
         }
 
+        // Restore unsaved Hot Exit draft if IDE restarted with a backup for this document
+        const hotBackup = document.backupId ? await readHotExitBackup(document.backupId) : null;
+        if (hotBackup && hotBackup.viewerKind === targetKind) {
+          let restored = false;
+          if (targetKind === 'spreadsheet' && hotBackup.workbook) {
+            session.cachedWorkbook = hotBackup.workbook;
+            const sheet0 = hotBackup.workbook.sheets[0];
+            resp.payload = {
+              kind: 'spreadsheet',
+              sheets: hotBackup.workbook.sheets.map((s) => ({
+                name: s.name,
+                rowCount: s.rows.length,
+                colCount: s.colCount,
+              })),
+              activeSheetIndex: 0,
+              rows: sheet0 ? sheet0.rows.slice(0, 200) : [],
+              totalRows: sheet0 ? sheet0.rows.length : 0,
+              startRow: 0,
+              encoding: metadata.encoding,
+              warnings: ['Đã khôi phục bản nháp chưa lưu từ Hot Exit — bấm Ctrl+S để lưu.'],
+            };
+            restored = true;
+          } else if (targetKind === 'word' && hotBackup.wordHtml !== undefined) {
+            const clean = sanitizeUntrustedHtml(hotBackup.wordHtml, { allowRemoteResources: false }).html;
+            session.cachedWordHtml = clean;
+            resp.payload = {
+              kind: 'word',
+              sanitizedHtml: clean,
+              hasRemoteResources: false,
+              remoteUrlsBlocked: [],
+              warnings: ['Đã khôi phục bản nháp chưa lưu từ Hot Exit — bấm Ctrl+S để lưu.'],
+            };
+            restored = true;
+          } else if (targetKind === 'presentation' && hotBackup.slides) {
+            session.cachedSlides = hotBackup.slides;
+            resp.payload = {
+              kind: 'presentation',
+              slides: hotBackup.slides,
+              libreOfficeAvailable: Boolean(this.libreOfficePathCache && isTrusted),
+              warnings: ['Đã khôi phục bản nháp chưa lưu từ Hot Exit — bấm Ctrl+S để lưu.'],
+            };
+            restored = true;
+          } else if (targetKind === 'text' && hotBackup.textContent !== undefined) {
+            session.cachedTextContent = hotBackup.textContent;
+            resp.payload = {
+              kind: 'text',
+              content: hotBackup.textContent,
+              encoding: metadata.encoding ?? 'utf-8',
+              lineCount: hotBackup.textContent.split(/\r?\n/).length,
+              truncated: false,
+              warnings: ['Đã khôi phục bản nháp chưa lưu từ Hot Exit — bấm Ctrl+S để lưu.'],
+            };
+            restored = true;
+          } else if (targetKind === 'svg' && hotBackup.textContent !== undefined) {
+            session.cachedTextContent = hotBackup.textContent;
+            if (resp.payload.kind === 'svg') {
+              resp.payload = {
+                ...resp.payload,
+                rawXml: hotBackup.textContent,
+                warnings: [
+                  ...resp.payload.warnings,
+                  'Đã khôi phục bản nháp chưa lưu từ Hot Exit — bấm Ctrl+S để lưu.',
+                ],
+              };
+            }
+            restored = true;
+          } else if (targetKind === 'archive' && hotBackup.bytesBase64) {
+            const restoredZip = new Uint8Array(Buffer.from(hotBackup.bytesBase64, 'base64'));
+            session.cachedZipBytes = restoredZip;
+            const entries = inspectZipCentralDirectory(restoredZip);
+            resp.payload = {
+              kind: 'archive',
+              entries: entries.map((e) => ({
+                path: e.path,
+                compressedSize: e.compressedSize,
+                uncompressedSize: e.uncompressedSize,
+                isDirectory: e.isDirectory,
+              })),
+              totalCompressed: entries.reduce((a, e) => a + e.compressedSize, 0),
+              totalUncompressed: entries.reduce((a, e) => a + e.uncompressedSize, 0),
+              warnings: ['Đã khôi phục bản nháp chưa lưu từ Hot Exit — bấm Ctrl+S để lưu.'],
+            };
+            restored = true;
+          }
+          if (restored) {
+            metadata.hotExitRestored = true;
+            session.dirty = true;
+          }
+        }
+
         post({ type: 'init', metadata, payload: resp.payload });
+        if (session.dirty) {
+          post({ type: 'dirtyState', dirty: true });
+        }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         if (err instanceof WorkerOomOrCrashError) {
@@ -1002,6 +1179,20 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
               rowsModified: 0,
               totalChangesDelta: 0,
               hasTriggers: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          break;
+        }
+
+        case 'sqliteGetErd': {
+          if (!session.sqliteClient) return;
+          try {
+            const data = (await session.sqliteClient.call('getErd')) as import('./protocol').SqliteErdData;
+            post({ type: 'sqliteErdResult', data });
+          } catch (err) {
+            post({
+              type: 'sqliteErdResult',
               error: err instanceof Error ? err.message : String(err),
             });
           }
@@ -1627,6 +1818,8 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       if (res.savedStat) session.lastSavedStat = res.savedStat;
       session.lastSavedAtMs = Date.now();
       session.dirty = false;
+      await deleteHotExitBackup(session.document.backupId);
+      session.document.backupId = undefined;
 
       void session.panel.webview.postMessage({ type: 'dirtyState', dirty: false } satisfies HostToWebviewMessage);
       const savedMsg = `Saved ${basename(targetUri.fsPath || targetUri.path)}${res.backupPath ? ' (backup .bak created)' : ''}.`;

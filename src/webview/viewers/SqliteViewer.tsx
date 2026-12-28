@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type {
   SqliteBrowseData,
   SqliteColumnDefDto,
+  SqliteErdData,
   SqliteIntegrityData,
   SqliteOverviewInfo,
   SqlitePayload,
@@ -12,13 +13,14 @@ import type {
   SqliteStructureInfo,
 } from '../../core/protocol';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
+import ErdDesigner from './ErdDesigner';
 
 interface Props {
   payload: SqlitePayload;
   canEdit: boolean;
 }
 
-type WorkbenchTab = 'overview' | 'structure' | 'browse' | 'sql';
+type WorkbenchTab = 'overview' | 'structure' | 'browse' | 'erd' | 'sql';
 
 interface NewColDraft {
   name: string;
@@ -156,6 +158,10 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
   const [integrityError, setIntegrityError] = useState<string | null>(null);
   const [integrityLoading, setIntegrityLoading] = useState(false);
 
+  const [erdData, setErdData] = useState<SqliteErdData | null>(null);
+  const [erdError, setErdError] = useState<string | null>(null);
+  const [erdLoading, setErdLoading] = useState(false);
+
   const [mutationBanner, setMutationBanner] = useState<{ kind: 'warn' | 'err' | 'ok'; text: string } | null>(null);
   const [triggerBanner, setTriggerBanner] = useState<string | null>(null);
 
@@ -245,6 +251,15 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
             setIntegrityError(null);
           } else {
             setIntegrityError(msg.error ?? 'Kiểm tra toàn vẹn thất bại.');
+          }
+          break;
+        case 'sqliteErdResult':
+          setErdLoading(false);
+          if (msg.data) {
+            setErdData(msg.data);
+            setErdError(null);
+          } else {
+            setErdError(msg.error ?? 'Không tải được sơ đồ ERD.');
           }
           break;
         case 'sqliteTriggerInvalidated':
@@ -580,6 +595,17 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
             disabled={!activeTable}
           >
             Browse{activeTable ? `: ${activeTable}` : ''}
+          </button>
+          <button
+            className={`ufv-db-tab ${activeTab === 'erd' ? 'ufv-db-tab-active' : ''}`}
+            onClick={() => {
+              setActiveTab('erd');
+              setErdLoading(true);
+              setErdError(null);
+              getVsCodeApi().postMessage({ type: 'sqliteGetErd' });
+            }}
+          >
+            ERD
           </button>
           <button
             className={`ufv-db-tab ${activeTab === 'sql' ? 'ufv-db-tab-active' : ''}`}
@@ -1017,6 +1043,21 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {activeTab === 'erd' && (
+          <div className="ufv-db-browse">
+            {erdLoading && !erdData && (
+              <div className="ufv-center-state">Đang tạo sơ đồ quan hệ bảng (ERD)…</div>
+            )}
+            {erdError && <div className="ufv-error-box">{erdError}</div>}
+            {erdData && (
+              <ErdDesigner
+                graph={erdData}
+                onSelectTable={(name) => selectTable(name, true)}
+              />
+            )}
           </div>
         )}
 

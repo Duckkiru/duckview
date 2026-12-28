@@ -4,13 +4,15 @@
 import { useMemo, useState } from 'react';
 import type { SqlDumpPayload } from '../../core/protocol';
 import { getVsCodeApi } from '../vscodeApi';
+import ErdDesigner from './ErdDesigner';
+import type { ErdGraph } from './erdLayout';
 
 interface Props {
   payload: SqlDumpPayload;
   onOpenText?: () => void;
 }
 
-type DumpTab = 'overview' | 'structure' | 'browse' | 'source';
+type DumpTab = 'overview' | 'structure' | 'browse' | 'erd' | 'source';
 
 function formatCell(val: unknown): string {
   if (val === null || val === undefined) return 'NULL';
@@ -52,7 +54,49 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
       ? 'MySQL / MariaDB'
       : payload.dialect === 'sqlite'
         ? 'SQLite'
-        : 'Unknown SQL';
+        : payload.dialect === 'postgresql'
+          ? 'PostgreSQL'
+          : 'Unknown SQL';
+
+  const erdGraph: ErdGraph = useMemo(() => {
+    const tables = payload.tables.map((t) => {
+      const fkCols = new Set<string>();
+      for (const fk of t.foreignKeys) {
+        for (const c of fk.columns) fkCols.add(c.toLowerCase());
+      }
+      return {
+        name: t.name,
+        type: 'table' as const,
+        rowCount: t.totalInsertedRowsSeen,
+        isWithoutRowid: t.withoutRowid,
+        columns: t.columns.map((c) => ({
+          name: c.name,
+          type: c.type || 'ANY',
+          isPk: c.primaryKey,
+          isFk: fkCols.has(c.name.toLowerCase()),
+          notNull: c.notNull,
+        })),
+      };
+    });
+    const edges = payload.tables.flatMap((t) =>
+      t.foreignKeys.flatMap((fk, fkIdx) =>
+        fk.columns.map((fromCol, colIdx) => {
+          const toCol = fk.refColumns[colIdx] ?? fk.refColumns[0] ?? 'id';
+          return {
+            id: `${t.name}.${fromCol}->${fk.refTable}.${toCol}#${fkIdx}_${colIdx}`,
+            fromTable: t.name,
+            fromColumn: fromCol,
+            toTable: fk.refTable,
+            toColumn: toCol,
+            onDelete: fk.onDelete,
+            onUpdate: fk.onUpdate,
+            isSelfRef: t.name.toLowerCase() === fk.refTable.toLowerCase(),
+          };
+        }),
+      ),
+    );
+    return { tables, edges };
+  }, [payload.tables]);
 
   return (
     <div className="ufv-db-shell">
@@ -116,6 +160,13 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
             disabled={!activeTable}
           >
             Sample Rows{activeTable ? ` (${activeTable.sampleRows.length})` : ''}
+          </button>
+          <button
+            className={`ufv-db-tab ${activeTab === 'erd' ? 'ufv-db-tab-active' : ''}`}
+            onClick={() => setActiveTab('erd')}
+            disabled={payload.tables.length === 0}
+          >
+            ERD
           </button>
           <button
             className={`ufv-db-tab ${activeTab === 'source' ? 'ufv-db-tab-active' : ''}`}
@@ -400,6 +451,18 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {activeTab === 'erd' && (
+          <div className="ufv-db-browse">
+            <ErdDesigner
+              graph={erdGraph}
+              onSelectTable={(name) => {
+                setActiveTableName(name);
+                setActiveTab('structure');
+              }}
+            />
           </div>
         )}
 

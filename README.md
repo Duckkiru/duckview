@@ -5,7 +5,7 @@ Extension xem, sửa và quản lý nhiều định dạng file trực tiếp tr
 ## Tác dụng chính
 
 - Mở và chỉnh sửa nhanh tài liệu, bảng tính, slide, PDF, database, file nén, media… ngay trong tab IDE.
-- **Chế độ Đọc trước (Read-First):** mọi file luôn mở ở chế độ **👁 Xem** trước; muốn sửa bấm **✏ Sửa** (hỏi xác nhận 1 lần mỗi tab, tính năng ghi đang gắn nhãn **Beta** và chưa hỗ trợ Hot Exit khi tắt IDE đột ngột).
+- **Chế độ Đọc trước (`Read-First`) & Hot Exit:** mọi file luôn mở ở chế độ **👁 Xem** trước; muốn sửa bấm **✏ Sửa** (hỏi xác nhận 1 lần mỗi tab, tính năng ghi đang gắn nhãn **Beta** và đã hỗ trợ **Hot Exit** khôi phục bản nháp chưa lưu khi mở lại IDE).
 - Hỗ trợ giao diện **Sáng / Tối / Theo IDE** (đổi ngay trên thanh công cụ, đồng bộ mọi tab).
 - Lưu an toàn (`Ctrl+S`), tự sao lưu `.bak` nguyên tử lần đầu; file đời cũ (`.xls`, `.doc`, `.ppt`) gợi ý **Save As** sang định dạng mới (`.xlsx`, `.docx`, `.pptx`) để giữ nguyên file gốc.
 - Hỗ trợ **Copy Safe Markdown** (kể cả bảng DB) với khung chống Prompt Injection để gửi dữ liệu cho AI an toàn.
@@ -19,7 +19,7 @@ Extension xem, sửa và quản lý nhiều định dạng file trực tiếp tr
 | **Word / Văn bản** | `.docx`, `.docm`, `.doc`, `.odt`, `.rtf` | Đọc sạch, soạn thảo (B/I/U, H1/H2, List, Bảng), xem layout gốc, lưu `.docx`/`.rtf` |
 | **PowerPoint / Slide** | `.pptx`, `.pptm`, `.ppt`, `.odp` | Xem/sửa tiêu đề, nội dung, ghi chú diễn giả, ảnh, thêm/nhân bản/xóa/đổi thứ tự slide, **Present Mode**, lưu `.pptx` |
 | **PDF** | `.pdf` | Xem trang (hỗ trợ **nhập mật khẩu PDF** trong bộ nhớ), zoom, xoay, đổi thứ tự, xóa trang, thêm ghi chú, tách trang ra PDF mới |
-| **Cơ sở dữ liệu (Workbench)** | `.sqlite`, `.sqlite3`, `.db`, `.s3db`, `.sql` (MySQL/MariaDB & SQLite dump) | Xem kiểu phpMyAdmin: **Overview** (phiên bản, encoding, page/journal, Integrity & FK Check), **Structure** (TABLE/VIEW, PK/FK/Index/Trigger, DDL, tạo/xóa bảng & cột khi sửa), **Browse** (rowid / PK, validate `+ Thêm dòng`, cảnh báo 0 dòng & trigger/tab song song, Copy Safe MD), **SQL** (giới hạn 500 dòng + nút **Cancel** thật trong worker). Tự khóa chỉ đọc nếu phát hiện `-wal`/`-journal`/`-shm` hoạt động |
+| **Cơ sở dữ liệu (Workbench)** | `.sqlite`, `.sqlite3`, `.db`, `.s3db`, `.sql` (MySQL/MariaDB, SQLite & PostgreSQL dump) | Xem kiểu phpMyAdmin: **Overview** (phiên bản, encoding, page/journal, Integrity & FK Check), **Structure** (TABLE/VIEW, PK/FK/Index/Trigger, DDL, tạo/xóa bảng & cột khi sửa), **Browse** (rowid / PK, validate `+ Thêm dòng`, cảnh báo 0 dòng & trigger/tab song song, Copy Safe MD), **ERD Designer** (kéo thả, zoom/pan, tìm bảng, highlight khóa ngoại, Auto Layout cho 60+ bảng), **SQL** (giới hạn 500 dòng + nút **Cancel** thật trong worker). Tự khóa chỉ đọc nếu phát hiện `-wal`/`-journal`/`-shm` hoạt động |
 | **File nén** | `.zip`, `.jar`, `.war`, `.ipa`, `.whl`, `.vsix`, `.tar`, `.gz`, `.tgz` | Xem trước file bên trong (hỗ trợ **nhập mật khẩu giải mã ZIP: ZipCrypto & AES-128/192/256** ngay trong bộ nhớ), thêm/đổi tên/xóa/giải nén an toàn |
 | **Gói app Android** | `.xapk`, `.apkm`, `.apks`, `.aab`, `.apk` | Hiện thẻ thông tin app (icon, tên, package, version, SDK, permissions, split APK, OBB), duyệt & xem trước file con |
 | **File mã hóa** | `.gpg`, `.pgp`, `.asc`, `.age`, `.kdbx`, `.kdb`, `.enc`, `.aes`, `.vault` | Kiểm tra header mã hóa (OpenPGP, age, KeePass), thanh **Shannon Entropy** & nút mở Hex Viewer |
