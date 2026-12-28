@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
-// SPDX-License-Identifier: MIT
+// All Rights Reserved.
 
 import type { HostToWebviewMessage, WebviewToHostMessage } from '../core/protocol';
 

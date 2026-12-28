@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
-// SPDX-License-Identifier: MIT
+// All Rights Reserved.
 
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import { basename, join } from 'node:path';

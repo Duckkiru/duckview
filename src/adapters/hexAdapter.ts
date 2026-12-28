@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
-// SPDX-License-Identifier: MIT
+// All Rights Reserved.
 
 import type { ChunkedReader } from '../core/chunkedReader';
 import type { HexChunkData, HexPayload } from '../core/protocol';

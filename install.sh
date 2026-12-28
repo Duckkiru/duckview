@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # DuckView 1-line installer for macOS / Linux
 # Usage: curl -fsSL https://raw.githubusercontent.com/Duckkiru/duckview/main/install.sh | bash
-# Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru) - SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru) - All Rights Reserved.
 
 set -euo pipefail
 

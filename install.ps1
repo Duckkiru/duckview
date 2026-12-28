@@ -1,6 +1,6 @@
 # DuckView 1-line installer for Windows (PowerShell)
 # Usage: irm https://raw.githubusercontent.com/Duckkiru/duckview/main/install.ps1 | iex
-# Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru) - SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru) - All Rights Reserved.
 
 $ErrorActionPreference = 'Stop'
 

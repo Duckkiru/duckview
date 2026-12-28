@@ -72,4 +72,4 @@ npm run package
 
 - **Tác giả:** [Duckkiru](https://github.com/Duckkiru)
 - **Repository:** [github.com/Duckkiru/duckview](https://github.com/Duckkiru/duckview)
-- **Giấy phép:** MIT License — xem chi tiết tại [LICENSE](LICENSE) và danh sách thư viện bên thứ ba tại [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
+- **Giấy phép:** Độc quyền — **All Rights Reserved** (xem [LICENSE](LICENSE)). Chỉ cho phép tải và sử dụng bản chính thức nguyên bản; không được sửa đổi, phân phối lại hoặc bán khi chưa có sự đồng ý bằng văn bản của tác giả. Các thư viện bên thứ ba vẫn theo giấy phép riêng tại [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).

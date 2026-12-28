@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
-// SPDX-License-Identifier: MIT
+// All Rights Reserved.
 
 import { execFile } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';

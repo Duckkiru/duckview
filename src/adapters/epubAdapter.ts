@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
-// SPDX-License-Identifier: MIT
+// All Rights Reserved.
 
 import { dirname, posix } from 'node:path';
 import { DEFAULT_ARCHIVE_LIMITS, safeUnzipEntries, type ArchiveGuardLimits } from '../core/archiveGuard';

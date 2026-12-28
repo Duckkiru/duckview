@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
-// SPDX-License-Identifier: MIT
+// All Rights Reserved.
 
 import { Suspense, lazy, useEffect, useState } from 'react';
 import type { EditMode, FileMetadata, UiThemeMode, ViewerKind, ViewerPayload } from '../core/protocol';

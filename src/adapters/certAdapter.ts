@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
-// SPDX-License-Identifier: MIT
+// All Rights Reserved.
 
 import { X509Certificate } from 'node:crypto';
 import { assertSafeAsn1Der } from '../core/asn1Guard';

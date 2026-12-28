@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
-// SPDX-License-Identifier: MIT
+// All Rights Reserved.
 
 /**
  * Hardened OLE2 Compound File Binary (CFB / application/x-cfb) reader

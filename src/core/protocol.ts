@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
-// SPDX-License-Identifier: MIT
+// All Rights Reserved.
 
 export type UiThemeMode = 'auto' | 'light' | 'dark';
 export type EditMode = 'view' | 'edit';

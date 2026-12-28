@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
-// SPDX-License-Identifier: MIT
+// All Rights Reserved.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { XapkEntryCategory, XapkPayload } from '../../core/protocol';

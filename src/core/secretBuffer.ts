@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
-// SPDX-License-Identifier: MIT
+// All Rights Reserved.
 
 /**
  * Holds sensitive byte secrets (such as PKCS#12 / PFX decryption passwords) in a mutable Uint8Array
