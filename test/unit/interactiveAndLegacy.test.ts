@@ -339,7 +339,7 @@ describe('M2–M4 Interactive Mutations, Serializers, PDF Edit, Atomic Save & He
     new DataView(fakeHeader.buffer).setUint16(16, 4096, false);
     const bigSql = createSqlitePayload({ headerBytes: fakeHeader, fileSize: 600 * 1024 * 1024 });
     expect(bigSql.overWasmCap).toBe(true);
-    expect(bigSql.dbBase64).toBeUndefined();
+    expect(bigSql.overview).toBeUndefined();
     expect(bigSql.headerSummary).toContain('Page size: 4096 B');
   });
 });

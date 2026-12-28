@@ -35,7 +35,6 @@ export function getCspProfileForViewer(
     case 'epub':
       return { allowWasm: false, allowInlineStyleAttr: true, allowSandboxedFrame: true };
     case 'pdf':
-    case 'sqlite':
       return { allowWasm: true, allowInlineStyleAttr: false, allowSandboxedFrame: false };
     default:
       return { allowWasm: false, allowInlineStyleAttr: false, allowSandboxedFrame: false };

@@ -23,7 +23,8 @@ const SVG_EXTS = new Set(['.svg']);
 const ARCHIVE_EXTS = new Set(['.zip', '.jar', '.war', '.ipa', '.whl', '.vsix', '.nupkg', '.tar', '.gz', '.tgz']);
 const XAPK_EXTS = new Set(['.xapk', '.apkm', '.apks', '.aab', '.apk']);
 const ENCRYPTED_EXTS = new Set(['.gpg', '.pgp', '.asc', '.age', '.enc', '.aes', '.vault', '.kdbx', '.kdb']);
-const SQLITE_EXTS = new Set(['.sqlite', '.sqlite3', '.db']);
+const SQLITE_EXTS = new Set(['.sqlite', '.sqlite3', '.db', '.s3db']);
+const SQL_DUMP_EXTS = new Set(['.sql']);
 const EPUB_EXTS = new Set(['.epub']);
 const NOTEBOOK_EXTS = new Set(['.ipynb']);
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.bmp', '.ico', '.tiff', '.tif']);
@@ -113,6 +114,8 @@ export async function detectFileFormat(
 
   if (isSqlite || SQLITE_EXTS.has(extension)) {
     viewerKind = 'sqlite';
+  } else if (SQL_DUMP_EXTS.has(extension)) {
+    viewerKind = 'sqlDump';
   } else if (XAPK_EXTS.has(extension)) {
     viewerKind = 'xapk';
   } else if (ENCRYPTED_EXTS.has(extension) || looksLikeEncryptedMagic(headBytes)) {
@@ -200,6 +203,9 @@ export async function detectFileFormat(
     ) {
       availableViews.push('archive');
     }
+  }
+  if (viewerKind === 'sqlDump') {
+    availableViews.push('text');
   }
   if (viewerKind === 'xapk') {
     availableViews.push('archive');

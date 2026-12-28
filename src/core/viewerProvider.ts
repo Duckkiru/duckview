@@ -4,7 +4,7 @@
 import * as vscode from 'vscode';
 import { existsSync, promises as fs, readFileSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createHexPayload, readHexChunk } from '../adapters/hexAdapter';
 import { createMediaPayload } from '../adapters/mediaAdapter';
 import { createFontPayload } from '../adapters/fontAdapter';
@@ -14,7 +14,12 @@ import { createSqlitePayload } from '../adapters/sqliteAdapter';
 import type { ParsedWorkbook } from '../adapters/spreadsheetAdapter';
 import { applySpreadsheetMutation, cloneWorkbook } from '../adapters/spreadsheetMutations';
 import { inspectZipCentralDirectory, safeUnzipEntries } from './archiveGuard';
-import { applyHexPatchesInPlace, atomicWriteBytes, type HexBytePatch } from './atomicWriter';
+import {
+  applyHexPatchesInPlace,
+  atomicWriteBytes,
+  checkSqliteWalSidecars,
+  type HexBytePatch,
+} from './atomicWriter';
 import { ChunkedReader } from './chunkedReader';
 import { CircuitBreaker } from './circuitBreaker';
 import { buildWebviewCsp, createCspNonce, getCspProfileForViewer } from './csp';
@@ -25,10 +30,16 @@ import { buildSafeMarkdownExport } from './markdownExporter';
 import { MemoryBudgetManager, type MemoryLease } from './memoryBudgetManager';
 import { OpenQueue, type OpenSlot } from './openQueue';
 import type {
+  EditMode,
   FileMetadata,
   HostToWebviewMessage,
   PresentationSlide,
   SafeMarkdownExport,
+  SqliteBrowseData,
+  SqliteIntegrityData,
+  SqliteOverviewInfo,
+  SqliteSqlData,
+  SqliteStructureInfo,
   UiThemeMode,
   ViewerKind,
   ViewerPayload,
@@ -43,17 +54,27 @@ import {
   serializeSlidesToPptx,
   serializeWorkbookToXlsx,
 } from './serializers';
+import { buildSafeDbTableMarkdown } from './sqliteHelpers';
+import { SqliteQueryCancelledError, SqliteWorkerClient } from './sqliteWorkerClient';
 import { WorkerOomOrCrashError, WorkerPool } from './workerPool';
 import type { WorkerParseResponse, WorkerRequest } from '../workers/parseWorker';
 
 const MAX_FULL_PARSE_BYTES = 100 * 1024 * 1024;
 const SQLITE_WASM_CAP = 500 * 1024 * 1024;
+export const ORPHAN_TMP_STATE_KEY = 'ufv.orphanTmpFiles';
+
+export interface SiblingSaveEvent {
+  uriString: string;
+  sourceSessionId: string;
+  savedPath: string;
+}
 
 export interface UniversalDocument extends vscode.CustomDocument {
   readonly uri: vscode.Uri;
 }
 
 interface SessionResources {
+  readonly sessionId: string;
   document: UniversalDocument;
   panel: vscode.WebviewPanel;
   abortController: AbortController;
@@ -67,14 +88,20 @@ interface SessionResources {
   cachedSlides?: PresentationSlide[];
   cachedPdfBytes?: Uint8Array;
   cachedZipBytes?: Uint8Array;
-  cachedSqliteBytes?: Uint8Array;
   cachedTextContent?: string;
+  sqliteClient?: SqliteWorkerClient;
+  sqliteHasActiveWal?: boolean;
+  activeSqlQueryId?: string;
   pendingHexPatches: HexBytePatch[];
   lastMarkdownExport?: SafeMarkdownExport;
   lastMetadata?: FileMetadata;
+  editMode: EditMode;
+  editLockReason?: string;
+  editConfirmedInTab: boolean;
   dirty: boolean;
   backupCreated: boolean;
-  suppressNextWatchEvent: boolean;
+  lastSavedStat?: { size: number; mtimeMs: number };
+  lastSavedAtMs: number;
   disposed: boolean;
 }
 
@@ -84,16 +111,19 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
   >();
   readonly onDidChangeCustomDocument = this._onDidChangeCustomDocument.event;
 
+  // Bug #1 fix: key by unique `sessionId` (UUID), never by URI alone!
   private readonly sessions = new Map<string, SessionResources>();
   private readonly openQueue: OpenQueue;
   private readonly memoryBudget: MemoryBudgetManager;
   private readonly circuitBreaker: CircuitBreaker;
   private readonly workerPool: WorkerPool<WorkerRequest, unknown>;
+  private readonly siblingSub: vscode.Disposable;
   private libreOfficePathCache: string | null | undefined = undefined;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly forceHexOnly = false,
+    private readonly siblingBus?: vscode.EventEmitter<SiblingSaveEvent>,
   ) {
     const cfg = vscode.workspace.getConfiguration('universalViewer');
     this.openQueue = new OpenQueue(cfg.get<number>('limits.maxConcurrentOpens', 8), 32);
@@ -103,6 +133,41 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       workerScriptPath: join(context.extensionPath, 'dist', 'workers', 'parseWorker.js'),
       maxOldGenerationSizeMb: cfg.get<number>('limits.workerMaxHeapMb', 256),
     });
+
+    this.siblingSub = siblingBus
+      ? siblingBus.event((ev) => {
+          for (const s of this.sessions.values()) {
+            if (!s.disposed && s.sessionId !== ev.sourceSessionId && s.document.uri.toString() === ev.uriString) {
+              void s.panel.webview.postMessage({
+                type: 'siblingTabSaved',
+                message: `Tab khác vừa lưu ${basename(ev.savedPath)}. Tải lại để tránh ghi đè dữ liệu cũ.`,
+              } satisfies HostToWebviewMessage);
+            }
+          }
+        })
+      : { dispose: () => {} };
+  }
+
+  private getSessionsForUri(uri: vscode.Uri): SessionResources[] {
+    const target = uri.toString();
+    return Array.from(this.sessions.values()).filter((s) => !s.disposed && s.document.uri.toString() === target);
+  }
+
+  private trackTempFile(tmpPath: string): void {
+    const current = this.context.globalState.get<string[]>(ORPHAN_TMP_STATE_KEY, []);
+    if (!current.includes(tmpPath)) {
+      void this.context.globalState.update(ORPHAN_TMP_STATE_KEY, [...current, tmpPath]);
+    }
+  }
+
+  private untrackTempFile(tmpPath: string): void {
+    const current = this.context.globalState.get<string[]>(ORPHAN_TMP_STATE_KEY, []);
+    if (current.includes(tmpPath)) {
+      void this.context.globalState.update(
+        ORPHAN_TMP_STATE_KEY,
+        current.filter((p) => p !== tmpPath),
+      );
+    }
   }
 
   async openCustomDocument(
@@ -110,17 +175,15 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     _openContext: vscode.CustomDocumentOpenContext,
     _token: vscode.CancellationToken,
   ): Promise<UniversalDocument> {
-    return {
-      uri,
-      dispose: () => {},
-    };
+    return { uri, dispose: () => {} };
   }
 
   async saveCustomDocument(
     document: UniversalDocument,
     _cancellation: vscode.CancellationToken,
   ): Promise<void> {
-    const session = this.sessions.get(document.uri.toString());
+    const candidates = this.getSessionsForUri(document.uri);
+    const session = candidates.find((s) => s.dirty) ?? candidates[0];
     if (!session) return;
     await this.performSave(session, false);
   }
@@ -130,7 +193,8 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     destination: vscode.Uri,
     _cancellation: vscode.CancellationToken,
   ): Promise<void> {
-    const session = this.sessions.get(document.uri.toString());
+    const candidates = this.getSessionsForUri(document.uri);
+    const session = candidates.find((s) => s.dirty) ?? candidates[0];
     if (!session) return;
     await this.performSaveToUri(session, destination, false);
   }
@@ -139,12 +203,16 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     document: UniversalDocument,
     _cancellation: vscode.CancellationToken,
   ): Promise<void> {
-    const session = this.sessions.get(document.uri.toString());
-    if (!session) return;
-    session.dirty = false;
-    session.pendingHexPatches = [];
-    void session.panel.webview.postMessage({ type: 'dirtyState', dirty: false } satisfies HostToWebviewMessage);
-    void session.panel.webview.postMessage({ type: 'fileChanged', mtimeMs: Date.now(), fileSize: 0 } satisfies HostToWebviewMessage);
+    for (const session of this.getSessionsForUri(document.uri)) {
+      session.dirty = false;
+      session.pendingHexPatches = [];
+      void session.panel.webview.postMessage({ type: 'dirtyState', dirty: false } satisfies HostToWebviewMessage);
+      void session.panel.webview.postMessage({
+        type: 'fileChanged',
+        mtimeMs: Date.now(),
+        fileSize: 0,
+      } satisfies HostToWebviewMessage);
+    }
   }
 
   async backupCustomDocument(
@@ -152,6 +220,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     context: vscode.CustomDocumentBackupContext,
     _cancellation: vscode.CancellationToken,
   ): Promise<vscode.CustomDocumentBackup> {
+    // Beta note: Hot Exit persistence across full IDE restarts is not yet enabled.
     return {
       id: context.destination.toString(),
       delete: () => {},
@@ -163,6 +232,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     webviewPanel: vscode.WebviewPanel,
     _token: vscode.CancellationToken,
   ): Promise<void> {
+    const sessionId = randomUUID();
     const webviewDistDir = vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview');
     const localRoots = [webviewDistDir];
     if (document.uri.scheme === 'file') {
@@ -196,6 +266,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     });
 
     const session: SessionResources = {
+      sessionId,
       document,
       panel: webviewPanel,
       abortController: new AbortController(),
@@ -203,12 +274,14 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       chunkedReader,
       leases: [],
       pendingHexPatches: [],
+      editMode: 'view', // Read-First: ALWAYS open in Read-Only mode!
+      editConfirmedInTab: false,
       dirty: false,
       backupCreated: false,
-      suppressNextWatchEvent: false,
+      lastSavedAtMs: 0,
       disposed: false,
     };
-    this.sessions.set(document.uri.toString(), session);
+    this.sessions.set(sessionId, session);
 
     let currentViewOverride: ViewerKind | undefined = this.forceHexOnly ? 'hex' : undefined;
     let currentEncodingOverride: string | undefined;
@@ -223,18 +296,29 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       }
     };
 
+    const ensureEditable = (actionLabel: string): boolean => {
+      if (!vscode.workspace.isTrusted) {
+        vscode.window.showWarningMessage(`${actionLabel} bị khóa trong workspace chưa tin cậy.`);
+        return false;
+      }
+      if (session.editMode !== 'edit') {
+        post({
+          type: 'editModeChanged',
+          mode: 'view',
+          reason: session.editLockReason ?? 'Chuyển sang chế độ Sửa trước khi thao tác.',
+        });
+        return false;
+      }
+      return true;
+    };
+
     const markDirty = (label: string, undo: () => void, redo: () => void) => {
       session.dirty = true;
       post({ type: 'dirtyState', dirty: true });
-      this._onDidChangeCustomDocument.fire({
-        document,
-        label,
-        undo,
-        redo,
-      });
+      this._onDidChangeCustomDocument.fire({ document, label, undo, redo });
     };
 
-    const releaseSessionLeases = () => {
+    const releaseSessionLeases = async () => {
       for (const lease of session.leases.splice(0)) {
         lease.release();
       }
@@ -243,27 +327,50 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       session.cachedSlides = undefined;
       session.cachedPdfBytes = undefined;
       session.cachedZipBytes = undefined;
-      session.cachedSqliteBytes = undefined;
       session.cachedTextContent = undefined;
       session.pendingHexPatches = [];
+      if (session.sqliteClient) {
+        const client = session.sqliteClient;
+        session.sqliteClient = undefined;
+        await client.dispose();
+      }
     };
 
+    const notifyTriggerSideEffect = (hasTriggers: boolean) => {
+      if (!hasTriggers) return;
+      for (const s of this.getSessionsForUri(document.uri)) {
+        void s.panel.webview.postMessage({
+          type: 'sqliteTriggerInvalidated',
+          message: 'DB có Trigger đang hoạt động — dữ liệu ở bảng khác có thể đã thay đổi, hãy tải lại.',
+        } satisfies HostToWebviewMessage);
+      }
+    };
+
+    // Bug #6 fix: compare `lastSavedStat` + short time window instead of single boolean
     session.watcher = accessor.watch(async () => {
       if (session.disposed) return;
-      if (session.suppressNextWatchEvent) {
-        session.suppressNextWatchEvent = false;
-        return;
-      }
       const st = await accessor.stat().catch(() => null);
       if (!st) return;
+      if (
+        session.lastSavedStat &&
+        st.size === session.lastSavedStat.size &&
+        Math.abs(st.mtimeMs - session.lastSavedStat.mtimeMs) < 50
+      ) {
+        return;
+      }
+      if (Date.now() - session.lastSavedAtMs < 1000 && session.lastSavedStat?.size === st.size) {
+        return;
+      }
       this.circuitBreaker.reset(document.uri.toString());
       post({ type: 'fileChanged', mtimeMs: st.mtimeMs, fileSize: st.size });
     });
 
     const loadDocument = async () => {
       if (session.disposed) return;
-      releaseSessionLeases();
+      await releaseSessionLeases();
       session.dirty = false;
+      session.editMode = 'view';
+      session.editLockReason = undefined;
       chunkedReader.clearCache();
 
       post({ type: 'status', state: 'queued', message: 'Waiting for open slot...' });
@@ -317,6 +424,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
 
       const cfg = vscode.workspace.getConfiguration('universalViewer');
       const isTrusted = vscode.workspace.isTrusted;
+      const confirmBeforeEdit = cfg.get<boolean>('ui.confirmBeforeEdit', true);
 
       if (this.libreOfficePathCache === undefined && isTrusted) {
         this.libreOfficePathCache = await detectExternalTool('libreoffice', {
@@ -333,9 +441,16 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         detectedExt: detected.detectedExt,
         isWorkspaceTrusted: isTrusted,
         uiTheme: this.getUiTheme(),
+        editMode: session.editMode,
+        editLockReason: !isTrusted
+          ? 'Workspace chưa tin cậy — Chỉ đọc'
+          : targetKind === 'sqlDump'
+            ? 'DB Workbench (.sql) chỉ đọc — chuyển sang chế độ Text để sửa mã nguồn'
+            : undefined,
+        confirmBeforeEdit,
         isLegacyFormat: detected.isLegacyFormat,
         saveTargetExt: detected.saveTargetExt,
-        canDirectSave: isTrusted && !detected.isLegacyFormat,
+        canDirectSave: isTrusted && !detected.isLegacyFormat && targetKind !== 'sqlDump',
         viewerKind: targetKind,
         availableViews: detected.availableViews,
       };
@@ -354,17 +469,19 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         return;
       }
 
-      // 1b. Media Viewer (Image / Audio / Video streamed directly via webview URI — zero full-file RAM load)
+      // 1b. Media Viewer (streamed directly via webview URI)
       if (targetKind === 'media') {
-        const mediaKind: 'image' | 'audio' | 'video' = detected.detectedMime.startsWith('audio/') ||
+        const mediaKind: 'image' | 'audio' | 'video' =
+          detected.detectedMime.startsWith('audio/') ||
           ['.mp3', '.wav', '.ogg', '.flac', '.m4a', '.aac'].includes(detected.extension)
-          ? 'audio'
-          : detected.detectedMime.startsWith('video/') ||
-              ['.mp4', '.webm', '.mov', '.mkv'].includes(detected.extension)
-            ? 'video'
-            : 'image';
+            ? 'audio'
+            : detected.detectedMime.startsWith('video/') ||
+                ['.mp4', '.webm', '.mov', '.mkv'].includes(detected.extension)
+              ? 'video'
+              : 'image';
         const srcUri = webviewPanel.webview.asWebviewUri(document.uri).toString();
-        const headForExif = mediaKind === 'image' ? await chunkedReader.readRange(0, Math.min(stat.size, 64 * 1024)) : undefined;
+        const headForExif =
+          mediaKind === 'image' ? await chunkedReader.readRange(0, Math.min(stat.size, 64 * 1024)) : undefined;
         const payload = await createMediaPayload({
           mediaKind,
           mimeType: detected.detectedMime,
@@ -376,7 +493,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         return;
       }
 
-      // 1c. Font Viewer (.ttf, .otf, .woff, .woff2 via FontFace + opentype.js metadata)
+      // 1c. Font Viewer
       if (targetKind === 'font') {
         const fontUri = webviewPanel.webview.asWebviewUri(document.uri).toString();
         const fontBytes = stat.size <= 15 * 1024 * 1024 ? await accessor.readAll(15 * 1024 * 1024) : undefined;
@@ -390,14 +507,43 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         return;
       }
 
-      // 2. SQLite Viewer (500 MB WASM cap + PRAGMA query_only default)
+      // 2. SQLite Viewer (dedicated Node worker_threads + WAL sidecar guard + PRAGMA query_only ON)
       if (targetKind === 'sqlite') {
         const headerBytes = await chunkedReader.readRange(0, Math.min(stat.size, 1024));
+        const basePayload = createSqlitePayload({ headerBytes, fileSize: stat.size });
+
         if (stat.size > SQLITE_WASM_CAP) {
-          const payload = createSqlitePayload({ headerBytes, fileSize: stat.size });
-          post({ type: 'init', metadata, payload });
+          session.editLockReason = 'DB vượt ngưỡng 500 MB WASM — chỉ xem header.';
+          metadata.editLockReason = session.editLockReason;
+          post({
+            type: 'init',
+            metadata,
+            payload: {
+              kind: 'sqlite',
+              fileSize: stat.size,
+              overWasmCap: true,
+              headerSummary: basePayload.headerSummary,
+              warnings: basePayload.warnings,
+            },
+          });
           return;
         }
+
+        // Bug #4 fix: check for active -wal / -journal / -shm sidecar files!
+        let hasActiveWalSidecar = false;
+        let walSidecars: Array<{ path: string; size: number }> = [];
+        if (accessor.localFsPath) {
+          const walStatus = await checkSqliteWalSidecars(accessor.localFsPath);
+          hasActiveWalSidecar = walStatus.hasActiveSidecar;
+          walSidecars = walStatus.sidecars;
+        }
+        session.sqliteHasActiveWal = hasActiveWalSidecar;
+        if (hasActiveWalSidecar) {
+          session.editLockReason =
+            'Phát hiện file WAL/Journal đang hoạt động bên cạnh DB — khóa chỉ đọc để tránh mất dữ liệu chưa checkpoint.';
+          metadata.editLockReason = session.editLockReason;
+        }
+
         const lease = this.memoryBudget.tryAcquire(Math.max(4 * 1024 * 1024, stat.size * 2), 'sqlite');
         if (!lease) {
           post({
@@ -409,10 +555,49 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           return;
         }
         session.leases.push(lease);
+
         const fullBytes = await accessor.readAll(SQLITE_WASM_CAP);
-        session.cachedSqliteBytes = fullBytes;
-        const payload = createSqlitePayload({ headerBytes, fullBytes, fileSize: stat.size });
-        post({ type: 'init', metadata, payload });
+        const client = new SqliteWorkerClient(
+          join(this.context.extensionPath, 'dist', 'workers', 'sqliteWorker.js'),
+          join(this.context.extensionPath, 'dist', 'webview', 'sql-wasm.wasm'),
+          Math.min(512, cfg.get<number>('limits.workerMaxHeapMb', 256) * 2),
+        );
+        session.sqliteClient = client;
+
+        try {
+          await client.open(fullBytes);
+          const overview = (await client.call('getOverview')) as SqliteOverviewInfo;
+          const warnings: string[] = [];
+          if (hasActiveWalSidecar) {
+            warnings.push(
+              `Phát hiện file phụ (${walSidecars.map((s) => basename(s.path)).join(', ')}) khác 0 byte. Đã khóa chế độ Sửa để bảo vệ dữ liệu.`,
+            );
+          }
+          post({
+            type: 'init',
+            metadata,
+            payload: {
+              kind: 'sqlite',
+              fileSize: stat.size,
+              overWasmCap: false,
+              headerSummary: basePayload.headerSummary,
+              hasActiveWalSidecar,
+              walSidecars,
+              overview,
+              warnings,
+            },
+          });
+        } catch (err) {
+          await client.dispose();
+          session.sqliteClient = undefined;
+          post({
+            type: 'status',
+            state: 'error',
+            message: 'Failed to open SQLite database in worker.',
+            detail: err instanceof Error ? err.message : String(err),
+            canOpenAsHex: true,
+          });
+        }
         return;
       }
 
@@ -457,7 +642,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         return;
       }
 
-      // 4. Worker-Parsed Rich Viewers (Spreadsheet, Word, Presentation, SVG, Archive, Text)
+      // 4. Worker-Parsed Rich Viewers
       if (stat.size > MAX_FULL_PARSE_BYTES) {
         post({
           type: 'status',
@@ -551,6 +736,26 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       });
     };
 
+    const refreshSqliteOverview = async () => {
+      if (!session.sqliteClient) return;
+      try {
+        const overview = (await session.sqliteClient.call('getOverview')) as SqliteOverviewInfo;
+        post({ type: 'sqliteOverview', overview });
+      } catch {
+        // Ignore if disposed or cancelled
+      }
+    };
+
+    const syncSqliteBytesToClient = async () => {
+      if (!session.sqliteClient) return;
+      try {
+        const latest = (await session.sqliteClient.call('exportBytes')) as Uint8Array;
+        session.sqliteClient.updateCachedBytes(latest);
+      } catch {
+        // Best-effort snapshot for cancel respawn
+      }
+    };
+
     const msgSub = webviewPanel.webview.onDidReceiveMessage(async (msg: WebviewToHostMessage) => {
       if (session.disposed) return;
 
@@ -564,6 +769,57 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
             await loadDocument();
           }
           break;
+
+        case 'setEditMode': {
+          if (msg.mode === 'view') {
+            session.editMode = 'view';
+            // Engine-level defense-in-depth re-lock for SQLite!
+            if (session.sqliteClient) {
+              await session.sqliteClient.setEditMode(false).catch(() => {});
+            }
+            if (session.lastMetadata) {
+              session.lastMetadata = { ...session.lastMetadata, editMode: 'view' };
+            }
+            post({ type: 'editModeChanged', mode: 'view' });
+            return;
+          }
+
+          if (!vscode.workspace.isTrusted) {
+            post({
+              type: 'editModeChanged',
+              mode: 'view',
+              reason: 'Workspace chưa tin cậy — không thể bật chỉnh sửa.',
+            });
+            return;
+          }
+          if (session.sqliteHasActiveWal || session.editLockReason) {
+            post({
+              type: 'editModeChanged',
+              mode: 'view',
+              reason: session.editLockReason ?? 'Phát hiện file WAL/Journal — khóa chỉ đọc.',
+            });
+            return;
+          }
+          if (session.lastMetadata?.viewerKind === 'sqlDump') {
+            post({
+              type: 'editModeChanged',
+              mode: 'view',
+              reason: 'Chế độ DB Workbench cho file .sql chỉ đọc. Chuyển sang Text để chỉnh sửa.',
+            });
+            return;
+          }
+
+          session.editConfirmedInTab = true;
+          session.editMode = 'edit';
+          if (session.sqliteClient) {
+            await session.sqliteClient.setEditMode(true).catch(() => {});
+          }
+          if (session.lastMetadata) {
+            session.lastMetadata = { ...session.lastMetadata, editMode: 'edit' };
+          }
+          post({ type: 'editModeChanged', mode: 'edit' });
+          break;
+        }
 
         case 'requestReload':
           if (msg.switchView) currentViewOverride = msg.switchView;
@@ -589,7 +845,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           break;
 
         case 'mutateSpreadsheet': {
-          if (!session.cachedWorkbook) return;
+          if (!ensureEditable('Sửa bảng tính') || !session.cachedWorkbook) return;
           const before = cloneWorkbook(session.cachedWorkbook);
           const { activeSheetIndex } = applySpreadsheetMutation(session.cachedWorkbook, msg.mutation);
           const after = cloneWorkbook(session.cachedWorkbook);
@@ -610,6 +866,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         }
 
         case 'updateWordHtml': {
+          if (!ensureEditable('Sửa tài liệu')) return;
           const prev = session.cachedWordHtml ?? '';
           const sanitized = sanitizeUntrustedHtml(msg.html, { allowRemoteResources: false }).html;
           session.cachedWordHtml = sanitized;
@@ -639,6 +896,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         }
 
         case 'updatePresentationSlides': {
+          if (!ensureEditable('Sửa Slide')) return;
           const prev = session.cachedSlides ? structuredClone(session.cachedSlides) : [];
           const next = structuredClone(msg.slides);
           session.cachedSlides = next;
@@ -667,12 +925,9 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         }
 
         case 'pdfEdit': {
-          if (!vscode.workspace.isTrusted) {
-            vscode.window.showWarningMessage('PDF editing is disabled in untrusted workspaces.');
-            return;
-          }
+          if (!ensureEditable('Sửa PDF')) return;
           if (!session.cachedPdfBytes) {
-            vscode.window.showWarningMessage('PDF is too large for in-memory page editing (>25 MB).');
+            vscode.window.showWarningMessage('PDF quá lớn (>25 MB) để chỉnh sửa trực tiếp trong bộ nhớ.');
             return;
           }
           try {
@@ -683,7 +938,11 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
               );
               const dest = await vscode.window.showSaveDialog({ defaultUri, filters: { PDF: ['pdf'] } });
               if (dest) {
-                await atomicWriteBytes(dest, extracted, { vfs: vscode.workspace.fs });
+                await atomicWriteBytes(dest, extracted, {
+                  vfs: vscode.workspace.fs,
+                  onTempCreated: (p) => this.trackTempFile(p),
+                  onTempFinished: (p) => this.untrackTempFile(p),
+                });
                 vscode.window.showInformationMessage(`Extracted page ${msg.pageIndex + 1} to ${basename(dest.fsPath)}`);
               }
               return;
@@ -721,6 +980,262 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           } catch (err) {
             vscode.window.showErrorMessage(`PDF edit failed: ${err instanceof Error ? err.message : String(err)}`);
           }
+          break;
+        }
+
+        // Dedicated SQLite Worker RPCs
+        case 'sqliteGetOverview':
+          await refreshSqliteOverview();
+          break;
+
+        case 'sqliteGetStructure': {
+          if (!session.sqliteClient) return;
+          try {
+            const structure = (await session.sqliteClient.call('getStructure', {
+              name: msg.name,
+            })) as SqliteStructureInfo;
+            post({ type: 'sqliteStructure', structure });
+          } catch (err) {
+            post({
+              type: 'sqliteMutationResult',
+              op: 'getStructure',
+              rowsModified: 0,
+              totalChangesDelta: 0,
+              hasTriggers: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          break;
+        }
+
+        case 'sqliteBrowse': {
+          if (!session.sqliteClient) return;
+          try {
+            const data = (await session.sqliteClient.call('browse', {
+              name: msg.table,
+              options: {
+                offset: msg.offset,
+                limit: msg.limit,
+                filter: msg.filter,
+                sortCol: msg.sortCol,
+                sortAsc: msg.sortAsc,
+              },
+            })) as SqliteBrowseData;
+            post({ type: 'sqliteBrowseResult', data });
+          } catch (err) {
+            post({
+              type: 'sqliteMutationResult',
+              op: 'browse',
+              rowsModified: 0,
+              totalChangesDelta: 0,
+              hasTriggers: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          break;
+        }
+
+        case 'sqliteRunSql': {
+          if (!session.sqliteClient) return;
+          session.activeSqlQueryId = msg.queryId;
+          try {
+            const data = (await session.sqliteClient.call(
+              'runSql',
+              { sql: msg.sql, maxRows: msg.maxRows ?? 500 },
+              30_000,
+            )) as SqliteSqlData;
+            if (data.totalChangesDelta > 0 && session.editMode === 'edit') {
+              markDirty('Run SQL', () => {}, () => {});
+              await syncSqliteBytesToClient();
+              await refreshSqliteOverview();
+              notifyTriggerSideEffect(data.hasTriggers);
+            }
+            post({ type: 'sqliteSqlResult', queryId: msg.queryId, data });
+          } catch (err) {
+            const cancelled = err instanceof SqliteQueryCancelledError;
+            post({
+              type: 'sqliteSqlResult',
+              queryId: msg.queryId,
+              cancelled,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          } finally {
+            if (session.activeSqlQueryId === msg.queryId) {
+              session.activeSqlQueryId = undefined;
+            }
+          }
+          break;
+        }
+
+        case 'sqliteCancelSql': {
+          if (!session.sqliteClient) return;
+          const qId = msg.queryId;
+          await session.sqliteClient.cancelAndRespawn();
+          post({
+            type: 'sqliteSqlResult',
+            queryId: qId,
+            cancelled: true,
+            error: 'Đã hủy truy vấn SQL.',
+          });
+          break;
+        }
+
+        case 'sqliteInsertRow': {
+          if (!ensureEditable('Thêm dòng SQLite') || !session.sqliteClient) return;
+          try {
+            const res = (await session.sqliteClient.call('insertRow', {
+              table: msg.table,
+              values: msg.values,
+            })) as { rowsModified: number; totalChangesDelta: number; hasTriggers: boolean };
+            markDirty('SQLite Insert Row', () => {}, () => {});
+            await syncSqliteBytesToClient();
+            await refreshSqliteOverview();
+            notifyTriggerSideEffect(res.hasTriggers);
+            post({
+              type: 'sqliteMutationResult',
+              op: 'insertRow',
+              ...res,
+            });
+          } catch (err) {
+            post({
+              type: 'sqliteMutationResult',
+              op: 'insertRow',
+              rowsModified: 0,
+              totalChangesDelta: 0,
+              hasTriggers: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          break;
+        }
+
+        case 'sqliteUpdateCell': {
+          if (!ensureEditable('Sửa ô SQLite') || !session.sqliteClient) return;
+          try {
+            const res = (await session.sqliteClient.call('updateCell', {
+              table: msg.table,
+              column: msg.column,
+              value: msg.value,
+              isWithoutRowid: msg.isWithoutRowid,
+              rowid: msg.rowid,
+              pkWhere: msg.pkWhere,
+            })) as { rowsModified: number; totalChangesDelta: number; hasTriggers: boolean };
+            const hitZero = res.rowsModified === 0 && res.totalChangesDelta === 0;
+            if (!hitZero) {
+              markDirty('SQLite Update Cell', () => {}, () => {});
+              await syncSqliteBytesToClient();
+              notifyTriggerSideEffect(res.hasTriggers);
+            }
+            post({
+              type: 'sqliteMutationResult',
+              op: 'updateCell',
+              ...res,
+              warning: hitZero
+                ? 'Không tìm thấy dòng khớp để cập nhật (0 dòng bị ảnh hưởng) — dữ liệu có thể đã thay đổi, hãy tải lại.'
+                : undefined,
+            });
+          } catch (err) {
+            post({
+              type: 'sqliteMutationResult',
+              op: 'updateCell',
+              rowsModified: 0,
+              totalChangesDelta: 0,
+              hasTriggers: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          break;
+        }
+
+        case 'sqliteDeleteRows': {
+          if (!ensureEditable('Xóa dòng SQLite') || !session.sqliteClient) return;
+          try {
+            const res = (await session.sqliteClient.call('deleteRows', {
+              table: msg.table,
+              isWithoutRowid: msg.isWithoutRowid,
+              rowids: msg.rowids,
+              pkRows: msg.pkRows,
+            })) as { rowsModified: number; totalChangesDelta: number; hasTriggers: boolean };
+            const hitZero = res.rowsModified === 0 && res.totalChangesDelta === 0;
+            if (!hitZero) {
+              markDirty('SQLite Delete Rows', () => {}, () => {});
+              await syncSqliteBytesToClient();
+              await refreshSqliteOverview();
+              notifyTriggerSideEffect(res.hasTriggers);
+            }
+            post({
+              type: 'sqliteMutationResult',
+              op: 'deleteRows',
+              ...res,
+              warning: hitZero
+                ? 'Không tìm thấy dòng khớp để xóa (0 dòng bị ảnh hưởng) — dữ liệu có thể đã thay đổi, hãy tải lại.'
+                : undefined,
+            });
+          } catch (err) {
+            post({
+              type: 'sqliteMutationResult',
+              op: 'deleteRows',
+              rowsModified: 0,
+              totalChangesDelta: 0,
+              hasTriggers: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          break;
+        }
+
+        case 'sqliteAlterStructure': {
+          if (!ensureEditable('Sửa cấu trúc SQLite') || !session.sqliteClient) return;
+          try {
+            await session.sqliteClient.call('alterStructure', { params: msg.alter });
+            markDirty(`SQLite ${msg.alter.action}`, () => {}, () => {});
+            await syncSqliteBytesToClient();
+            await refreshSqliteOverview();
+            post({
+              type: 'sqliteMutationResult',
+              op: msg.alter.action,
+              rowsModified: 0,
+              totalChangesDelta: 1,
+              hasTriggers: false,
+            });
+          } catch (err) {
+            post({
+              type: 'sqliteMutationResult',
+              op: msg.alter.action,
+              rowsModified: 0,
+              totalChangesDelta: 0,
+              hasTriggers: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          break;
+        }
+
+        case 'sqliteIntegrityCheck': {
+          if (!session.sqliteClient) return;
+          try {
+            const data = (await session.sqliteClient.call('runIntegrityCheck')) as SqliteIntegrityData;
+            post({ type: 'sqliteIntegrityResult', data });
+          } catch (err) {
+            post({
+              type: 'sqliteIntegrityResult',
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          break;
+        }
+
+        case 'sqliteCopyMarkdown': {
+          const exp = buildSafeDbTableMarkdown({
+            fileName: accessor.fileName,
+            tableName: msg.tableName,
+            columns: msg.columns,
+            rows: msg.rows,
+            sha256Short: session.lastMetadata?.sha256Short,
+          });
+          await vscode.env.clipboard.writeText(exp.markdown);
+          post({ type: 'markdownCopied', includeHidden: false });
+          vscode.window.showInformationMessage(`Đã copy Safe Markdown bảng "${msg.tableName}" (Untrusted Data Fence).`);
           break;
         }
 
@@ -766,8 +1281,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
 
         case 'archiveMutate': {
           if (!session.cachedZipBytes) return;
-          if (!vscode.workspace.isTrusted && msg.op !== 'extractEntry') {
-            vscode.window.showWarningMessage('Archive editing is disabled in untrusted workspaces.');
+          if (msg.op !== 'extractEntry' && msg.op !== 'extractAll' && !ensureEditable('Sửa file nén')) {
             return;
           }
           try {
@@ -849,23 +1363,8 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           break;
         }
 
-        case 'updateSqliteBytes': {
-          const prev = session.cachedSqliteBytes;
-          const next = new Uint8Array(Buffer.from(msg.dbBase64, 'base64'));
-          session.cachedSqliteBytes = next;
-          markDirty(
-            'Edit SQLite Database',
-            () => {
-              session.cachedSqliteBytes = prev;
-            },
-            () => {
-              session.cachedSqliteBytes = next;
-            },
-          );
-          break;
-        }
-
         case 'updateTextContent': {
+          if (!ensureEditable('Sửa văn bản')) return;
           const prev = session.cachedTextContent ?? '';
           session.cachedTextContent = msg.content;
           markDirty(
@@ -881,6 +1380,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         }
 
         case 'hexPatch': {
+          if (!ensureEditable('Patch byte Hex')) return;
           const prevPatches = [...session.pendingHexPatches];
           session.pendingHexPatches.push(...msg.patches);
           const nextPatches = [...session.pendingHexPatches];
@@ -994,16 +1494,16 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     webviewPanel.onDidDispose(async () => {
       session.disposed = true;
       session.abortController.abort();
-      this.sessions.delete(document.uri.toString());
+      this.sessions.delete(sessionId);
       try {
         void webviewPanel.webview.postMessage({ type: 'dispose' } satisfies HostToWebviewMessage);
       } catch {
-        // Panel already closed
+        // Already torn down
       }
       msgSub.dispose();
       session.watcher?.dispose();
       session.openSlot?.release();
-      releaseSessionLeases();
+      await releaseSessionLeases();
       await chunkedReader.close();
     });
 
@@ -1021,7 +1521,6 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     const meta = session.lastMetadata;
     if (!meta) return;
 
-    // For legacy binary formats (.xls, .xlsb, .doc, .ppt, .ods, .odt, .odp), default to Save As modern format!
     if (forceSaveAs || (meta.isLegacyFormat && meta.viewerKind !== 'hex')) {
       const targetExt = meta.saveTargetExt ?? meta.extension;
       const baseNoExt = basename(session.document.uri.fsPath, extname(session.document.uri.fsPath));
@@ -1051,19 +1550,23 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     const targetExt = extname(targetUri.fsPath || targetUri.path).toLowerCase();
 
     try {
-      // Hex in-place byte patch (supports multi-GB files without full RAM load)
       if (meta.viewerKind === 'hex' && session.pendingHexPatches.length > 0) {
         if (targetUri.scheme !== 'file' || !targetUri.fsPath) {
           throw new Error('Hex byte patching is currently supported on local file:// URIs.');
         }
-        session.suppressNextWatchEvent = true;
         const res = await applyHexPatchesInPlace(
           targetUri.fsPath,
           session.pendingHexPatches,
           createBackup,
           session.backupCreated,
+          {
+            onTempCreated: (p) => this.trackTempFile(p),
+            onTempFinished: (p) => this.untrackTempFile(p),
+          },
         );
         if (res.backupPath) session.backupCreated = true;
+        if (res.savedStat) session.lastSavedStat = res.savedStat;
+        session.lastSavedAtMs = Date.now();
         session.pendingHexPatches = [];
         session.dirty = false;
         session.chunkedReader.clearCache();
@@ -1073,19 +1576,20 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           message: `Patched ${res.patchedCount} byte(s) safely.`,
           savedPath: targetUri.fsPath,
         } satisfies HostToWebviewMessage);
+        this.siblingBus?.fire({
+          uriString: targetUri.toString(),
+          sourceSessionId: session.sessionId,
+          savedPath: targetUri.fsPath,
+        });
         vscode.window.showInformationMessage(`Hex patched ${res.patchedCount} byte(s) to ${basename(targetUri.fsPath)}.`);
         return;
       }
 
       let outBytes: Uint8Array | null = null;
       if (meta.viewerKind === 'spreadsheet' && session.cachedWorkbook) {
-        if (targetExt === '.csv') {
-          outBytes = serializeSheetToDelimited(session.cachedWorkbook.sheets[0], ',');
-        } else if (targetExt === '.tsv') {
-          outBytes = serializeSheetToDelimited(session.cachedWorkbook.sheets[0], '\t');
-        } else {
-          outBytes = serializeWorkbookToXlsx(session.cachedWorkbook.sheets);
-        }
+        if (targetExt === '.csv') outBytes = serializeSheetToDelimited(session.cachedWorkbook.sheets[0], ',');
+        else if (targetExt === '.tsv') outBytes = serializeSheetToDelimited(session.cachedWorkbook.sheets[0], '\t');
+        else outBytes = serializeWorkbookToXlsx(session.cachedWorkbook.sheets);
       } else if (meta.viewerKind === 'word' && session.cachedWordHtml !== undefined) {
         outBytes =
           targetExt === '.rtf'
@@ -1097,9 +1601,13 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         outBytes = session.cachedPdfBytes;
       } else if (meta.viewerKind === 'archive' && session.cachedZipBytes) {
         outBytes = session.cachedZipBytes;
-      } else if (meta.viewerKind === 'sqlite' && session.cachedSqliteBytes) {
-        outBytes = session.cachedSqliteBytes;
-      } else if ((meta.viewerKind === 'text' || meta.viewerKind === 'svg') && session.cachedTextContent !== undefined) {
+      } else if (meta.viewerKind === 'sqlite' && session.sqliteClient) {
+        outBytes = (await session.sqliteClient.call('exportBytes')) as Uint8Array;
+        session.sqliteClient.updateCachedBytes(outBytes);
+      } else if (
+        (meta.viewerKind === 'text' || meta.viewerKind === 'svg') &&
+        session.cachedTextContent !== undefined
+      ) {
         outBytes = new Uint8Array(Buffer.from(session.cachedTextContent, 'utf8'));
       }
 
@@ -1108,18 +1616,18 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         return;
       }
 
-      if (isDirectOverwrite) {
-        session.suppressNextWatchEvent = true;
-      }
-
       const res = await atomicWriteBytes(targetUri, outBytes, {
         createBackup,
         backupAlreadyCreated: session.backupCreated,
         vfs: vscode.workspace.fs,
+        onTempCreated: (p) => this.trackTempFile(p),
+        onTempFinished: (p) => this.untrackTempFile(p),
       });
       if (res.backupPath) session.backupCreated = true;
-
+      if (res.savedStat) session.lastSavedStat = res.savedStat;
+      session.lastSavedAtMs = Date.now();
       session.dirty = false;
+
       void session.panel.webview.postMessage({ type: 'dirtyState', dirty: false } satisfies HostToWebviewMessage);
       const savedMsg = `Saved ${basename(targetUri.fsPath || targetUri.path)}${res.backupPath ? ' (backup .bak created)' : ''}.`;
       void session.panel.webview.postMessage({
@@ -1127,6 +1635,14 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         message: savedMsg,
         savedPath: targetUri.fsPath,
       } satisfies HostToWebviewMessage);
+
+      // Broadcast stale alert to sibling tabs editing/viewing the same URI
+      this.siblingBus?.fire({
+        uriString: targetUri.toString(),
+        sourceSessionId: session.sessionId,
+        savedPath: targetUri.fsPath || targetUri.path,
+      });
+
       vscode.window.showInformationMessage(savedMsg);
     } catch (err) {
       vscode.window.showErrorMessage(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -1137,9 +1653,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     const exp = session.lastMarkdownExport;
     const meta = session.lastMetadata;
     if (!exp || !meta) return null;
-    if (!includeHidden || exp.hiddenSegments.length === 0) {
-      return exp.markdown;
-    }
+    if (!includeHidden || exp.hiddenSegments.length === 0) return exp.markdown;
     const openMarker = `<<<BEGIN_UNTRUSTED_FILE_DATA_${exp.fenceId}>>>`;
     const closeMarker = `<<<END_UNTRUSTED_FILE_DATA_${exp.fenceId}>>>`;
     const startIdx = exp.markdown.indexOf(openMarker);
@@ -1182,9 +1696,6 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     const pdfWorkerUri = webview
       .asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview', 'pdf.worker.min.mjs'))
       .toString();
-    const sqlWasmUri = webview
-      .asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview', 'sql-wasm.wasm'))
-      .toString();
 
     if (existsSync(manifestHtmlPath)) {
       let html = readFileSync(manifestHtmlPath, 'utf8');
@@ -1199,7 +1710,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       html = html.replace(/<link rel="stylesheet"/g, `<link rel="stylesheet" nonce="${nonce}"`);
       html = html.replace(
         '</head>',
-        `  <meta http-equiv="Content-Security-Policy" content="${csp}">\n  <meta name="ufv-pdf-worker" content="${pdfWorkerUri}">\n  <meta name="ufv-sql-wasm" content="${sqlWasmUri}">\n</head>`,
+        `  <meta http-equiv="Content-Security-Policy" content="${csp}">\n  <meta name="ufv-pdf-worker" content="${pdfWorkerUri}">\n</head>`,
       );
       return html;
     }
@@ -1209,7 +1720,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="${csp}" />
-  <title>Universal File Viewer</title>
+  <title>DuckView</title>
 </head>
 <body>
   <div id="root">Webview bundle not built yet. Run <code>npm run build</code>.</div>
@@ -1270,7 +1781,9 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
   }
 
   async dispose(): Promise<void> {
+    this.siblingSub.dispose();
     this._onDidChangeCustomDocument.dispose();
+    await Promise.all(Array.from(this.sessions.values()).map((s) => s.sqliteClient?.dispose()));
     await this.workerPool.dispose();
   }
 }

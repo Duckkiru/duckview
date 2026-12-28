@@ -2,30 +2,46 @@
 // SPDX-License-Identifier: MIT
 
 import * as vscode from 'vscode';
+import { sweepOrphanTmpFiles } from './core/atomicWriter';
 import { sweepOrphanedTempDirs } from './core/externalTools';
-import { UniversalViewerProvider } from './core/viewerProvider';
+import {
+  ORPHAN_TMP_STATE_KEY,
+  UniversalViewerProvider,
+  type SiblingSaveEvent,
+} from './core/viewerProvider';
 
 let primaryProvider: UniversalViewerProvider | undefined;
 let hexProvider: UniversalViewerProvider | undefined;
+let siblingBus: vscode.EventEmitter<SiblingSaveEvent> | undefined;
 
 export function activate(context: vscode.ExtensionContext): void {
   void sweepOrphanedTempDirs();
 
-  primaryProvider = new UniversalViewerProvider(context, false);
-  hexProvider = new UniversalViewerProvider(context, true);
+  // Sweep any orphaned `.ufv-tmp-*` / `.ufv-bak-tmp-*` files tracked in globalState from a prior crash
+  const trackedOrphans = context.globalState.get<string[]>(ORPHAN_TMP_STATE_KEY, []);
+  if (trackedOrphans.length > 0) {
+    void sweepOrphanTmpFiles(trackedOrphans).then(() => {
+      void context.globalState.update(ORPHAN_TMP_STATE_KEY, []);
+    });
+  }
+
+  siblingBus = new vscode.EventEmitter<SiblingSaveEvent>();
+  primaryProvider = new UniversalViewerProvider(context, false, siblingBus);
+  hexProvider = new UniversalViewerProvider(context, true, siblingBus);
 
   context.subscriptions.push(
+    siblingBus,
     vscode.window.registerCustomEditorProvider('universalViewer.editor', primaryProvider, {
       webviewOptions: { retainContextWhenHidden: false },
-      supportsMultipleEditorsPerDocument: false,
+      supportsMultipleEditorsPerDocument: true,
     }),
     vscode.window.registerCustomEditorProvider('universalViewer.optionEditor', primaryProvider, {
       webviewOptions: { retainContextWhenHidden: false },
-      supportsMultipleEditorsPerDocument: false,
+      supportsMultipleEditorsPerDocument: true,
     }),
     vscode.window.registerCustomEditorProvider('universalViewer.hexEditor', hexProvider, {
       webviewOptions: { retainContextWhenHidden: false },
-      supportsMultipleEditorsPerDocument: false,
+      supportsMultipleEditorsPerDocument: true,
     }),
     vscode.commands.registerCommand('universalViewer.openWith', async (uri?: vscode.Uri) => {
       const target = uri ?? vscode.window.activeTextEditor?.document.uri;
@@ -68,5 +84,6 @@ export function activate(context: vscode.ExtensionContext): void {
 export async function deactivate(): Promise<void> {
   await primaryProvider?.dispose();
   await hexProvider?.dispose();
+  siblingBus?.dispose();
   await sweepOrphanedTempDirs(0);
 }

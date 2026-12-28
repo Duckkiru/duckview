@@ -24,6 +24,7 @@ import { parseEmlToPayload } from '../adapters/emailAdapter';
 import { parseCalendarOrVcardToPayload } from '../adapters/calendarAdapter';
 import { parseCertificateToPayload } from '../adapters/certAdapter';
 import { inspectEncryptedFile } from '../adapters/encryptedAdapter';
+import { parseSqlDump } from '../adapters/sqlDumpParser';
 import { parseXapkToPayload, previewXapkEntry } from '../adapters/xapkAdapter';
 import {
   parseSvgToPayload,
@@ -48,7 +49,7 @@ import type { ViewerPayload } from '../core/protocol';
 export type WorkerRequest =
   | {
       op: 'parseFile';
-      kind: 'spreadsheet' | 'word' | 'presentation' | 'svg' | 'archive' | 'xapk' | 'epub' | 'notebook' | 'email' | 'cert' | 'encrypted' | 'text';
+      kind: 'spreadsheet' | 'word' | 'presentation' | 'svg' | 'archive' | 'xapk' | 'sqlDump' | 'epub' | 'notebook' | 'email' | 'cert' | 'encrypted' | 'text';
       bytes: Uint8Array;
       fileName: string;
       extension: string;
@@ -245,6 +246,13 @@ async function handleRequest(req: WorkerRequest): Promise<unknown> {
       ? parseTarOrGzToPayload(req.bytes, req.fileName, ext, hash, archiveLimits)
       : parseZipListingToPayload(req.bytes, req.fileName, hash, archiveLimits);
     return { payload, sha256Short: hash } satisfies WorkerParseResponse;
+  }
+
+  if (req.kind === 'sqlDump') {
+    return {
+      payload: parseSqlDump(req.bytes, req.fileName, hash),
+      sha256Short: hash,
+    } satisfies WorkerParseResponse;
   }
 
   if (req.kind === 'xapk') {

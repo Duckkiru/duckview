@@ -25,7 +25,6 @@ export function inspectSqliteHeader(headerBytes: Uint8Array): string {
 
 export function createSqlitePayload(params: {
   headerBytes: Uint8Array;
-  fullBytes?: Uint8Array;
   fileSize: number;
 }): SqlitePayload {
   const headerSummary = inspectSqliteHeader(params.headerBytes);
@@ -40,7 +39,6 @@ export function createSqlitePayload(params: {
 
   return {
     kind: 'sqlite',
-    dbBase64: !overWasmCap && params.fullBytes ? Buffer.from(params.fullBytes).toString('base64') : undefined,
     fileSize: params.fileSize,
     overWasmCap,
     headerSummary,

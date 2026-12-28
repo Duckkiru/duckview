@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 export type UiThemeMode = 'auto' | 'light' | 'dark';
+export type EditMode = 'view' | 'edit';
 
 export type ViewerKind =
   | 'spreadsheet'
@@ -12,6 +13,7 @@ export type ViewerKind =
   | 'archive'
   | 'xapk'
   | 'sqlite'
+  | 'sqlDump'
   | 'epub'
   | 'notebook'
   | 'media'
@@ -33,6 +35,9 @@ export interface FileMetadata {
   encoding?: string;
   isWorkspaceTrusted: boolean;
   uiTheme?: UiThemeMode;
+  editMode?: EditMode;
+  editLockReason?: string;
+  confirmBeforeEdit?: boolean;
   isLegacyFormat?: boolean;
   saveTargetExt?: string;
   canDirectSave: boolean;
@@ -237,13 +242,219 @@ export interface EncryptedPayload {
   markdownExport?: SafeMarkdownExport;
 }
 
+export interface SqliteTableSummaryInfo {
+  name: string;
+  type: 'table' | 'view';
+  rowCount: number;
+  isWithoutRowid: boolean;
+}
+
+export interface SqliteOverviewInfo {
+  sqliteVersion: string;
+  userVersion: number;
+  schemaVersion: number;
+  encoding: string;
+  pageSize: number;
+  pageCount: number;
+  journalMode: string;
+  foreignKeysEnabled: boolean;
+  tableCount: number;
+  viewCount: number;
+  indexCount: number;
+  triggerCount: number;
+  hasTriggers: boolean;
+  tables: SqliteTableSummaryInfo[];
+}
+
+export interface SqliteColumnInfoDto {
+  cid: number;
+  name: string;
+  type: string;
+  notNull: boolean;
+  defaultValue: string | null;
+  pk: number;
+}
+
+export interface SqliteForeignKeyInfoDto {
+  id: number;
+  seq: number;
+  table: string;
+  from: string;
+  to: string | null;
+  onUpdate: string;
+  onDelete: string;
+}
+
+export interface SqliteIndexInfoDto {
+  name: string;
+  unique: boolean;
+  origin: string;
+  partial: boolean;
+  columns: string[];
+  sql: string | null;
+}
+
+export interface SqliteTriggerInfoDto {
+  name: string;
+  tableName: string;
+  sql: string | null;
+}
+
+export interface SqliteWritableOpsDto {
+  canInsert: boolean;
+  canUpdate: boolean;
+  canDelete: boolean;
+}
+
+export interface SqliteStructureInfo {
+  name: string;
+  objectType: 'table' | 'view';
+  ddl: string | null;
+  isWithoutRowid: boolean;
+  columns: SqliteColumnInfoDto[];
+  foreignKeys: SqliteForeignKeyInfoDto[];
+  indexes: SqliteIndexInfoDto[];
+  triggers: SqliteTriggerInfoDto[];
+  writableOps: SqliteWritableOpsDto;
+}
+
+export interface SqliteBrowseData {
+  name: string;
+  objectType: 'table' | 'view';
+  isWithoutRowid: boolean;
+  hasRowidColumn: boolean;
+  rowidColumn: string | null;
+  pkColumns: string[];
+  columns: string[];
+  rows: unknown[][];
+  offset: number;
+  limit: number;
+  totalRows: number;
+  truncated: boolean;
+}
+
+export interface SqliteSqlData {
+  columns: string[];
+  rows: unknown[][];
+  totalRowsReturned: number;
+  truncated: boolean;
+  rowsModified: number;
+  totalChangesDelta: number;
+  hasTriggers: boolean;
+}
+
+export interface SqliteIntegrityData {
+  ok: boolean;
+  integrityMessages: string[];
+  foreignKeyViolations: Array<{ table: string; rowid: number | string | null; parent: string; fkid: number }>;
+}
+
+export interface SqliteColumnDefDto {
+  name: string;
+  type?: string;
+  notNull?: boolean;
+  primaryKey?: boolean;
+  autoIncrement?: boolean;
+  unique?: boolean;
+  defaultValue?: string;
+}
+
+export type SqliteAlterOp =
+  | { action: 'createTable'; table: string; columns: SqliteColumnDefDto[]; withoutRowid?: boolean; ifNotExists?: boolean }
+  | { action: 'dropTable'; table: string; ifExists?: boolean }
+  | { action: 'addColumn'; table: string; column: SqliteColumnDefDto }
+  | { action: 'dropColumn'; table: string; column: string }
+  | { action: 'createIndex'; indexName: string; table: string; columns: string[]; unique?: boolean; ifNotExists?: boolean }
+  | { action: 'dropIndex'; indexName: string; ifExists?: boolean };
+
 export interface SqlitePayload {
   kind: 'sqlite';
-  dbBase64?: string;
   fileSize: number;
   overWasmCap: boolean;
   headerSummary: string;
+  hasActiveWalSidecar?: boolean;
+  walSidecars?: Array<{ path: string; size: number }>;
+  overview?: SqliteOverviewInfo;
   warnings: string[];
+}
+
+export interface SqlDumpColumnDto {
+  name: string;
+  type: string;
+  notNull: boolean;
+  defaultValue: string | null;
+  autoIncrement: boolean;
+  unique: boolean;
+  primaryKey: boolean;
+  comment?: string;
+}
+
+export interface SqlDumpForeignKeyDto {
+  name?: string;
+  columns: string[];
+  refTable: string;
+  refColumns: string[];
+  onDelete?: string;
+  onUpdate?: string;
+}
+
+export interface SqlDumpTableDto {
+  name: string;
+  columns: SqlDumpColumnDto[];
+  primaryKey: string[];
+  foreignKeys: SqlDumpForeignKeyDto[];
+  withoutRowid: boolean;
+  engine?: string;
+  charset?: string;
+  rawDdl: string;
+  sampleRows: unknown[][];
+  sampleColumns: string[];
+  totalInsertedRowsSeen: number;
+  sampleTruncated: boolean;
+}
+
+export interface SqlDumpViewDto {
+  name: string;
+  rawDdl: string;
+}
+
+export interface SqlDumpTriggerDto {
+  name: string;
+  tableName: string;
+  timing?: string;
+  event?: string;
+  rawDdl: string;
+}
+
+export interface SqlDumpIndexDto {
+  name: string;
+  tableName: string;
+  columns: string[];
+  unique: boolean;
+  source: 'create-index' | 'alter-table' | 'create-table';
+  rawDdl?: string;
+}
+
+export interface SqlDumpPayload {
+  kind: 'sqlDump';
+  fileName: string;
+  dialect: 'mysql-mariadb' | 'sqlite' | 'unknown';
+  dialectNote: string;
+  serverVersion?: string;
+  dumpToolVersion?: string;
+  charset?: string;
+  databaseName?: string;
+  encoding?: string;
+  tables: SqlDumpTableDto[];
+  views: SqlDumpViewDto[];
+  triggers: SqlDumpTriggerDto[];
+  indexes: SqlDumpIndexDto[];
+  warnings: string[];
+  scanTruncated: boolean;
+  totalBytesScanned: number;
+  statementCount: number;
+  rawSourcePreview?: string;
+  markdownExport?: SafeMarkdownExport;
 }
 
 export interface TextPayload {
@@ -386,6 +597,7 @@ export type ViewerPayload =
   | ArchivePayload
   | XapkPayload
   | SqlitePayload
+  | SqlDumpPayload
   | EpubPayload
   | NotebookPayload
   | MediaPayload
@@ -420,6 +632,15 @@ export type HostToWebviewMessage =
   | { type: 'fileChanged'; mtimeMs: number; fileSize: number }
   | { type: 'markdownCopied'; includeHidden: boolean }
   | { type: 'themeChanged'; theme: UiThemeMode }
+  | { type: 'editModeChanged'; mode: EditMode; reason?: string }
+  | { type: 'siblingTabSaved'; message: string }
+  | { type: 'sqliteOverview'; overview: SqliteOverviewInfo }
+  | { type: 'sqliteStructure'; structure: SqliteStructureInfo }
+  | { type: 'sqliteBrowseResult'; data: SqliteBrowseData }
+  | { type: 'sqliteSqlResult'; queryId: string; data?: SqliteSqlData; error?: string; cancelled?: boolean }
+  | { type: 'sqliteMutationResult'; op: string; rowsModified: number; totalChangesDelta: number; hasTriggers: boolean; warning?: string; error?: string }
+  | { type: 'sqliteIntegrityResult'; data?: SqliteIntegrityData; error?: string }
+  | { type: 'sqliteTriggerInvalidated'; message: string }
   | { type: 'dispose' };
 
 export type WebviewToHostMessage =
@@ -441,4 +662,16 @@ export type WebviewToHostMessage =
   | { type: 'exportMarkdownFile'; includeHidden: boolean }
   | { type: 'openAsHex' }
   | { type: 'setTheme'; theme: UiThemeMode }
+  | { type: 'setEditMode'; mode: EditMode; skipConfirm?: boolean }
+  | { type: 'sqliteGetOverview' }
+  | { type: 'sqliteGetStructure'; name: string }
+  | { type: 'sqliteBrowse'; table: string; offset?: number; limit?: number; filter?: string; sortCol?: string; sortAsc?: boolean }
+  | { type: 'sqliteRunSql'; queryId: string; sql: string; maxRows?: number }
+  | { type: 'sqliteCancelSql'; queryId: string }
+  | { type: 'sqliteInsertRow'; table: string; values: Record<string, unknown> }
+  | { type: 'sqliteUpdateCell'; table: string; column: string; value: unknown; isWithoutRowid: boolean; rowid?: number | string; pkWhere?: Array<{ col: string; val: unknown }> }
+  | { type: 'sqliteDeleteRows'; table: string; isWithoutRowid: boolean; rowids?: Array<number | string>; pkRows?: Array<Array<{ col: string; val: unknown }>> }
+  | { type: 'sqliteAlterStructure'; alter: SqliteAlterOp }
+  | { type: 'sqliteIntegrityCheck' }
+  | { type: 'sqliteCopyMarkdown'; tableName: string; columns: string[]; rows: unknown[][] }
   | { type: 'requestLibreOfficeRender' };
