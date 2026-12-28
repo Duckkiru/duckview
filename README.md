@@ -5,7 +5,7 @@ Extension xem, sửa và quản lý nhiều định dạng file trực tiếp tr
 ## Tác dụng chính
 
 - Mở và chỉnh sửa nhanh tài liệu, bảng tính, slide, PDF, database, file nén, media… ngay trong tab IDE.
-- **Chế độ Đọc trước (`Read-First`) & Hot Exit:** mọi file luôn mở ở chế độ **👁 Xem** trước; muốn sửa bấm **✏ Sửa** (hỏi xác nhận 1 lần mỗi tab, tính năng ghi đang gắn nhãn **Beta** và đã hỗ trợ **Hot Exit** khôi phục bản nháp chưa lưu khi mở lại IDE).
+- **Chế độ Đọc trước (`Read-First`) & Hot Exit:** mọi file luôn mở ở chế độ **👁 Xem** trước; muốn sửa bấm **✏ Sửa** (hỏi xác nhận 1 lần mỗi tab, đã hỗ trợ **Hot Exit** khôi phục bản nháp chưa lưu khi mở lại IDE).
 - Hỗ trợ giao diện **Sáng / Tối / Theo IDE** (đổi ngay trên thanh công cụ, đồng bộ mọi tab).
 - Lưu an toàn (`Ctrl+S`), tự sao lưu `.bak` nguyên tử lần đầu; file đời cũ (`.xls`, `.doc`, `.ppt`) gợi ý **Save As** sang định dạng mới (`.xlsx`, `.docx`, `.pptx`) để giữ nguyên file gốc.
 - Hỗ trợ **Copy Safe Markdown** (kể cả bảng DB) với khung chống Prompt Injection để gửi dữ liệu cho AI an toàn.

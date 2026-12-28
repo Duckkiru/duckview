@@ -615,7 +615,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
           </button>
           <span className="ufv-spacer" />
           <span className={`ufv-badge ${canEdit ? 'ufv-badge-warn' : ''}`}>
-            {canEdit ? '✏ Edit Mode (Beta)' : '🔒 PRAGMA query_only = ON'}
+            {canEdit ? '✏ Edit Mode' : '🔒 PRAGMA query_only = ON'}
           </span>
         </nav>
 

@@ -1436,7 +1436,7 @@ body,
   align-items: center;
 }
 
-/* v0.4.0 Read-First Mode Switch, Beta Pill & Database Workbench */
+/* v0.4.0 Read-First Mode Switch & Database Workbench */
 .ufv-ext-sqlDump {
   background: rgba(56, 189, 248, 0.16);
   color: #38bdf8;
@@ -1455,22 +1455,6 @@ body,
   color: var(--ufv-fg);
   font-weight: 600;
   box-shadow: 0 0 0 1px var(--ufv-warn-border);
-}
-
-.ufv-beta-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 5px;
-  height: 15px;
-  margin-left: 3px;
-  border-radius: 999px;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  background: rgba(210, 153, 34, 0.22);
-  color: var(--ufv-dirty);
-  vertical-align: middle;
 }
 
 .ufv-banner-info {

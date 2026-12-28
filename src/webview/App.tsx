@@ -234,7 +234,7 @@ export default function App() {
     ? metadata.editLockReason
     : !metadata?.isWorkspaceTrusted
       ? 'Workspace chưa tin cậy — chỉ đọc'
-      : 'Bật chế độ chỉnh sửa (Beta · tự sao lưu .bak)';
+      : 'Bật chế độ chỉnh sửa (tự sao lưu .bak lần đầu)';
 
   return (
     <div className="ufv-shell">
@@ -269,7 +269,7 @@ export default function App() {
                   disabled={editLocked}
                   title={editLockTitle}
                 >
-                  ✏ Sửa <span className="ufv-beta-pill">Beta</span>
+                  ✏ Sửa
                 </button>
               </div>
             )}
@@ -485,17 +485,15 @@ export default function App() {
       {showEditConfirm && (
         <div className="ufv-modal-backdrop" onClick={() => setShowEditConfirm(false)}>
           <div className="ufv-modal ufv-modal-sm" onClick={(e) => e.stopPropagation()}>
-            <h3 className="ufv-modal-title">
-              Chuyển sang chế độ Sửa? <span className="ufv-beta-pill">Beta</span>
-            </h3>
+            <h3 className="ufv-modal-title">Chuyển sang chế độ Sửa?</h3>
             <p className="ufv-modal-copy">
               DuckView luôn mở file ở chế độ <strong>Chỉ xem</strong> để tránh sửa nhầm dữ liệu.
               Khi bật <strong>Sửa</strong>, mọi thao tác chỉ được ghi xuống đĩa khi bạn bấm{' '}
               <strong>Save (Ctrl+S)</strong> và hệ thống tự tạo file sao lưu <code>.bak</code> lần đầu.
             </p>
             <p className="ufv-meta-muted ufv-wrap-badge">
-              Hộp thoại này chỉ hỏi 1 lần cho tab đang mở. Tính năng Sửa/Ghi có nhãn{' '}
-              <strong>Beta</strong> và đã hỗ trợ <strong>Hot Exit</strong> (giữ bản nháp khi đóng/mở lại IDE).
+              Hộp thoại này chỉ hỏi 1 lần cho tab đang mở. Đã hỗ trợ{' '}
+              <strong>Hot Exit</strong> (giữ bản nháp chưa lưu khi đóng/mở lại IDE).
             </p>
             <div className="ufv-modal-actions">
               <button className="ufv-btn" onClick={() => setShowEditConfirm(false)}>
