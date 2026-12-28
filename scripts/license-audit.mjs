@@ -66,7 +66,7 @@ const violations = [];
 
 for (const [pkgPath, meta] of Object.entries(packages)) {
   if (!pkgPath || pkgPath === '') continue;
-  if (meta.dev === true) continue; // Only audit production / bundled runtime dependencies
+  if (meta.dev === true || meta.optional === true) continue; // Only audit bundled production runtime dependencies
 
   const name = meta.name || pkgPath.replace(/^.*node_modules\//, '');
   let license = normalizeLicense(meta.license);

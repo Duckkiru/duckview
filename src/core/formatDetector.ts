@@ -2,7 +2,7 @@
 // All Rights Reserved.
 
 import { extname } from 'node:path';
-import { fileTypeFromBuffer } from 'file-type';
+import { sniffMagicBytes } from './magicSniffer';
 import type { ViewerKind } from './protocol';
 
 export interface FormatDetectionResult {
@@ -95,7 +95,7 @@ export async function detectFileFormat(
   headBytes: Uint8Array,
 ): Promise<FormatDetectionResult> {
   const extension = extname(fileName).toLowerCase();
-  const magic = headBytes.byteLength > 0 ? await fileTypeFromBuffer(headBytes) : undefined;
+  const magic = headBytes.byteLength > 0 ? sniffMagicBytes(headBytes) : undefined;
   const isSqlite = looksLikeSqlite(headBytes);
 
   const detectedMime =

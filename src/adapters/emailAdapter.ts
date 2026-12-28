@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import PostalMime from 'postal-mime';
+import { parseEmlBytes } from '../core/emlParser';
 import { buildSafeMarkdownExport, escapeUntrustedMarkdownText } from '../core/markdownExporter';
 import type { EmailPayload, HiddenTextSegment } from '../core/protocol';
 import { sanitizeUntrustedHtml } from '../core/sanitizer';
@@ -29,17 +29,19 @@ export async function parseEmlToPayload(
   fileName: string,
   sha256Short?: string,
 ): Promise<EmailPayload> {
-  const email = await PostalMime.parse(bytes);
+  const email = parseEmlBytes(bytes);
   const warnings: string[] = [];
 
-  const from = email.from ? `${email.from.name ? `${email.from.name} ` : ''}<${email.from.address ?? ''}>` : '';
-  const to = (email.to ?? [])
-    .map((addr) => `${addr.name ? `${addr.name} ` : ''}<${addr.address ?? ''}>`)
+  const from = email.from
+    ? `${email.from.name ? `${email.from.name} ` : ''}<${email.from.address}>`
+    : '';
+  const to = email.to
+    .map((addr) => `${addr.name ? `${addr.name} ` : ''}<${addr.address}>`)
     .join(', ');
-  const subject = email.subject ?? '(No subject)';
-  const date = email.date ?? '';
+  const subject = email.subject || '(No subject)';
+  const date = email.date || '';
 
-  const rawHtml = email.html ?? '';
+  const rawHtml = email.html || '';
   const hiddenSegments = rawHtml ? detectHiddenEmailHtml(rawHtml) : [];
   const sanitized = rawHtml
     ? sanitizeUntrustedHtml(rawHtml, { allowRemoteResources: false })
@@ -54,10 +56,10 @@ export async function parseEmlToPayload(
     warnings.push(`Detected ${hiddenSegments.length} CSS-hidden text segment(s) in email body.`);
   }
 
-  const attachments = (email.attachments ?? []).map((att) => ({
+  const attachments = email.attachments.map((att) => ({
     filename: att.filename || 'attachment.bin',
     mimeType: att.mimeType || 'application/octet-stream',
-    size: typeof att.content === 'string' ? att.content.length : att.content.byteLength,
+    size: att.content.byteLength,
   }));
 
   const plainBody =

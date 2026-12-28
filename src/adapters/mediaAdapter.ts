@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import exifr from 'exifr';
+import { extractImageExif } from '../core/exifReader';
 import type { MediaPayload } from '../core/protocol';
 
 export async function createMediaPayload(params: {
@@ -11,42 +11,14 @@ export async function createMediaPayload(params: {
   fileSize: number;
   headBytes?: Uint8Array;
 }): Promise<MediaPayload> {
-  const exif: Record<string, string> = {};
+  let exif: Record<string, string> = {};
   const warnings: string[] = [];
 
   if (params.mediaKind === 'image' && params.headBytes && params.headBytes.byteLength > 0) {
     try {
-      const parsed = (await exifr.parse(params.headBytes, {
-        tiff: true,
-        exif: true,
-        gps: true,
-      })) as Record<string, unknown> | undefined;
-      if (parsed) {
-        const interestingKeys = [
-          'Make',
-          'Model',
-          'DateTimeOriginal',
-          'ImageWidth',
-          'ImageHeight',
-          'ExifImageWidth',
-          'ExifImageHeight',
-          'ExposureTime',
-          'FNumber',
-          'ISO',
-          'FocalLength',
-          'Orientation',
-          'latitude',
-          'longitude',
-        ];
-        for (const k of interestingKeys) {
-          const val = parsed[k];
-          if (val !== undefined && val !== null) {
-            exif[k] = val instanceof Date ? val.toISOString() : String(val);
-          }
-        }
-      }
+      exif = extractImageExif(params.headBytes);
     } catch {
-      // Ignore EXIF errors for formats without EXIF blocks
+      exif = {};
     }
   }
 
