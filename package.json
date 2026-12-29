@@ -2,7 +2,7 @@
   "name": "duckview",
   "displayName": "DuckView",
   "description": "Xem, sửa và xuất Markdown an toàn cho Excel, Word, PowerPoint, PDF, SQLite, Archive, EPUB, Media, Font, Email, Cert và mọi file nhị phân ngay trong Antigravity IDE, VS Code, Cursor & Windsurf.",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "publisher": "duckkiru",
   "author": {
     "name": "Duckkiru",
@@ -54,7 +54,7 @@
     "customEditors": [
       {
         "viewType": "universalViewer.editor",
-        "displayName": "Universal File Viewer",
+        "displayName": "DuckView",
         "priority": "default",
         "selector": [
           {
@@ -214,7 +214,7 @@
       },
       {
         "viewType": "universalViewer.optionEditor",
-        "displayName": "Universal File Viewer",
+        "displayName": "DuckView",
         "priority": "option",
         "selector": [
           {
@@ -248,7 +248,7 @@
       },
       {
         "viewType": "universalViewer.hexEditor",
-        "displayName": "Universal Hex Viewer",
+        "displayName": "DuckView Hex Viewer",
         "priority": "option",
         "selector": [
           {
@@ -260,15 +260,18 @@
     "commands": [
       {
         "command": "universalViewer.openWith",
-        "title": "Universal Viewer: Open With Universal Viewer"
+        "title": "DuckView: Mở file bằng DuckView",
+        "icon": "$(file-media)"
       },
       {
         "command": "universalViewer.openAsHex",
-        "title": "Universal Viewer: Open as Hex"
+        "title": "DuckView: Mở dạng Hex",
+        "icon": "$(file-binary)"
       },
       {
         "command": "universalViewer.extractMarkdown",
-        "title": "Universal Viewer: Extract Safe Markdown (AI-Ready)"
+        "title": "DuckView: Trích Safe Markdown (AI-Ready)",
+        "icon": "$(markdown)"
       }
     ],
     "menus": {
@@ -288,7 +291,7 @@
       ]
     },
     "configuration": {
-      "title": "Universal File Viewer",
+      "title": "DuckView",
       "properties": {
         "universalViewer.limits.maxConcurrentOpens": {
           "type": "number",
@@ -333,7 +336,7 @@
             "dark"
           ],
           "default": "auto",
-          "description": "Color theme for Universal File Viewer webviews: auto (follow IDE), light, or dark."
+          "description": "Color theme for DuckView webviews: auto (follow IDE), light, or dark."
         },
         "universalViewer.ui.confirmBeforeEdit": {
           "type": "boolean",
