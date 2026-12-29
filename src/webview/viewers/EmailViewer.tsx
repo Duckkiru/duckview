@@ -1,9 +1,12 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
 import type { EmailPayload } from '../../core/protocol';
+import { compileSafeRegex, compileSmartMatcher, findTextHighlightRanges } from '../../core/textSearch';
+import { HighlightText, applyDomHighlights } from '../components/HighlightText';
+import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
@@ -22,9 +25,17 @@ export default function EmailViewer({ payload }: Props) {
   const { t } = useI18n();
   const [view, setView] = useState<'html' | 'plain'>(payload.sanitizedHtml ? 'html' : 'plain');
   const [attPreview, setAttPreview] = useState<AttachmentPreviewState | null>(null);
+  const [query, setQuery] = useState('');
+  const [matchExact, setMatchExact] = useState(false);
+  const [useRegex, setUseRegex] = useState(false);
+  const [htmlMatchCount, setHtmlMatchCount] = useState(0);
+  const [activeMatch, setActiveMatch] = useState(0);
+  const htmlArticleRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     setAttPreview(null);
+    setQuery('');
+    setActiveMatch(0);
   }, [payload]);
 
   useEffect(() => {
@@ -49,30 +60,84 @@ export default function EmailViewer({ payload }: Props) {
     });
   }, [payload.sanitizedHtml]);
 
+  const regexErr = useMemo(() => {
+    if (!useRegex || !query.trim()) return undefined;
+    return compileSafeRegex(query, matchExact).error;
+  }, [query, matchExact, useRegex]);
+
+  const plainMatchCount = useMemo(() => {
+    if (!query.trim() || regexErr || view !== 'plain') return 0;
+    return findTextHighlightRanges(payload.plainText, query, { matchExact, useRegex }).length;
+  }, [payload.plainText, query, matchExact, useRegex, regexErr, view]);
+
+  useEffect(() => {
+    if (payload.isCalendarOrContact || view !== 'html' || !safeHtml) return;
+    if (regexErr) {
+      setHtmlMatchCount(0);
+      return;
+    }
+    const total = applyDomHighlights(
+      htmlArticleRef.current,
+      query,
+      { matchExact, useRegex },
+      activeMatch,
+    );
+    setHtmlMatchCount(total);
+  }, [payload.isCalendarOrContact, view, safeHtml, query, matchExact, useRegex, activeMatch, regexErr]);
+
+  const filteredCalendarItems = useMemo(() => {
+    const items = payload.calendarItems ?? [];
+    if (!query.trim()) return items;
+    const matcher = compileSmartMatcher(query, { matchExact, useRegex });
+    if (matcher.error) return [];
+    return items.filter((item) =>
+      matcher.test(
+        [item.title, item.location, item.email, item.phone, item.organization, item.description, item.start, item.end]
+          .filter(Boolean)
+          .join('\x1f'),
+      ),
+    );
+  }, [payload.calendarItems, query, matchExact, useRegex]);
+
   if (payload.isCalendarOrContact) {
     return (
       <div className="ufv-doc-container">
         <div className="ufv-sheet-bar">
           <strong>{payload.subject}</strong>
+          <span className="ufv-spacer" />
+          <SearchBar
+            bindCtrlF
+            query={query}
+            onQueryChange={setQuery}
+            placeholder={t('search.emailPlaceholder')}
+            matchExact={matchExact}
+            onToggleExact={() => setMatchExact((v) => !v)}
+            useRegex={useRegex}
+            onToggleRegex={() => setUseRegex((v) => !v)}
+            matchCount={query.trim() ? filteredCalendarItems.length : undefined}
+            error={regexErr}
+          />
         </div>
         <div className="ufv-card-grid">
-          {(payload.calendarItems ?? []).map((item, idx) => (
+          {filteredCalendarItems.map((item, idx) => (
             <div key={idx} className="ufv-info-card">
               <div className="ufv-ext-pill">{item.kind}</div>
-              <h3>{item.title}</h3>
+              <h3><HighlightText text={item.title} query={query} matchExact={matchExact} useRegex={useRegex} /></h3>
               {item.start && <div className="ufv-kv"><span>{t('email.start')}</span><span>{item.start}</span></div>}
               {item.end && <div className="ufv-kv"><span>{t('email.end')}</span><span>{item.end}</span></div>}
-              {item.location && <div className="ufv-kv"><span>{t('email.location')}</span><span>{item.location}</span></div>}
-              {item.email && <div className="ufv-kv"><span>{t('email.email')}</span><span>{item.email}</span></div>}
-              {item.phone && <div className="ufv-kv"><span>{t('email.phone')}</span><span>{item.phone}</span></div>}
-              {item.organization && <div className="ufv-kv"><span>{t('email.org')}</span><span>{item.organization}</span></div>}
-              {item.description && <p className="ufv-meta-muted">{item.description}</p>}
+              {item.location && <div className="ufv-kv"><span>{t('email.location')}</span><span><HighlightText text={item.location} query={query} matchExact={matchExact} useRegex={useRegex} /></span></div>}
+              {item.email && <div className="ufv-kv"><span>{t('email.email')}</span><span><HighlightText text={item.email} query={query} matchExact={matchExact} useRegex={useRegex} /></span></div>}
+              {item.phone && <div className="ufv-kv"><span>{t('email.phone')}</span><span><HighlightText text={item.phone} query={query} matchExact={matchExact} useRegex={useRegex} /></span></div>}
+              {item.organization && <div className="ufv-kv"><span>{t('email.org')}</span><span><HighlightText text={item.organization} query={query} matchExact={matchExact} useRegex={useRegex} /></span></div>}
+              {item.description && <p className="ufv-meta-muted"><HighlightText text={item.description} query={query} matchExact={matchExact} useRegex={useRegex} /></p>}
             </div>
           ))}
         </div>
       </div>
     );
   }
+
+  const activeTotal = view === 'html' && safeHtml ? htmlMatchCount : plainMatchCount;
 
   return (
     <div className="ufv-doc-container">
@@ -141,27 +206,56 @@ export default function EmailViewer({ payload }: Props) {
         </div>
       )}
 
-      {payload.sanitizedHtml && (
-        <div className="ufv-sheet-bar">
-          <button
-            className={`ufv-btn ${view === 'html' ? 'ufv-btn-active' : 'ufv-btn-ghost'}`}
-            onClick={() => setView('html')}
-          >
-            {t('email.safeHtml')}
-          </button>
-          <button
-            className={`ufv-btn ${view === 'plain' ? 'ufv-btn-active' : 'ufv-btn-ghost'}`}
-            onClick={() => setView('plain')}
-          >
-            {t('email.plainText')}
-          </button>
-        </div>
-      )}
+      <div className="ufv-sheet-bar">
+        {payload.sanitizedHtml && (
+          <>
+            <button
+              className={`ufv-btn ${view === 'html' ? 'ufv-btn-active' : 'ufv-btn-ghost'}`}
+              onClick={() => setView('html')}
+            >
+              {t('email.safeHtml')}
+            </button>
+            <button
+              className={`ufv-btn ${view === 'plain' ? 'ufv-btn-active' : 'ufv-btn-ghost'}`}
+              onClick={() => setView('plain')}
+            >
+              {t('email.plainText')}
+            </button>
+          </>
+        )}
+        <span className="ufv-spacer" />
+        <SearchBar
+          bindCtrlF
+          query={query}
+          onQueryChange={(q) => {
+            setQuery(q);
+            setActiveMatch(0);
+          }}
+          placeholder={t('search.emailPlaceholder')}
+          matchExact={matchExact}
+          onToggleExact={() => setMatchExact((v) => !v)}
+          useRegex={useRegex}
+          onToggleRegex={() => setUseRegex((v) => !v)}
+          matchCount={query.trim() ? activeTotal : undefined}
+          activeMatch={activeTotal > 0 ? activeMatch % activeTotal : undefined}
+          onPrev={() => setActiveMatch((i) => (activeTotal > 0 ? (i - 1 + activeTotal) % activeTotal : 0))}
+          onNext={() => setActiveMatch((i) => (activeTotal > 0 ? (i + 1) % activeTotal : 0))}
+          error={regexErr}
+        />
+      </div>
 
       {view === 'html' && safeHtml ? (
-        <article className="ufv-doc-page" dangerouslySetInnerHTML={{ __html: safeHtml }} />
+        <article ref={htmlArticleRef} className="ufv-doc-page" dangerouslySetInnerHTML={{ __html: safeHtml }} />
       ) : (
-        <pre className="ufv-doc-page ufv-code-pre">{payload.plainText}</pre>
+        <pre className="ufv-doc-page ufv-code-pre">
+          <HighlightText
+            text={payload.plainText}
+            query={query}
+            matchExact={matchExact}
+            useRegex={useRegex}
+            activeMatchIndex={activeTotal > 0 ? activeMatch % activeTotal : -1}
+          />
+        </pre>
       )}
     </div>
   );

@@ -4,6 +4,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
 import type { WordPayload } from '../../core/protocol';
+import { compileSafeRegex } from '../../core/textSearch';
+import { applyDomHighlights } from '../components/HighlightText';
+import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
@@ -17,9 +20,15 @@ export default function WordViewer({ payload, canEdit }: Props) {
   const [mode, setMode] = useState<'clean' | 'edit' | 'layout'>('clean');
   const layoutHostRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
+  const cleanArticleRef = useRef<HTMLElement | null>(null);
   const [lazyDocxBase64, setLazyDocxBase64] = useState<string | undefined>(payload.rawDocxBase64);
   const [layoutLoading, setLayoutLoading] = useState(false);
   const [layoutError, setLayoutError] = useState<string | null>(null);
+  const [findQuery, setFindQuery] = useState('');
+  const [findExact, setFindExact] = useState(false);
+  const [findRegex, setFindRegex] = useState(false);
+  const [findCount, setFindCount] = useState(0);
+  const [findActive, setFindActive] = useState(0);
 
   const cleanHtml = useMemo(() => {
     return DOMPurify.sanitize(payload.sanitizedHtml, {
@@ -127,6 +136,26 @@ export default function WordViewer({ payload, canEdit }: Props) {
     syncEditorToHost();
   };
 
+  const findRegexErr = useMemo(() => {
+    if (!findRegex || !findQuery.trim()) return undefined;
+    return compileSafeRegex(findQuery, findExact).error;
+  }, [findQuery, findExact, findRegex]);
+
+  useEffect(() => {
+    if (mode !== 'clean') return;
+    if (findRegexErr) {
+      setFindCount(0);
+      return;
+    }
+    const total = applyDomHighlights(
+      cleanArticleRef.current,
+      findQuery,
+      { matchExact: findExact, useRegex: findRegex },
+      findActive,
+    );
+    setFindCount(total);
+  }, [mode, draftHtml, findQuery, findExact, findRegex, findActive, findRegexErr]);
+
   const canShowLayout = Boolean(payload.hasRawDocx || lazyDocxBase64);
 
   return (
@@ -188,6 +217,29 @@ export default function WordViewer({ payload, canEdit }: Props) {
             </button>
           </>
         )}
+        {mode === 'clean' && (
+          <>
+            <span className="ufv-spacer" />
+            <SearchBar
+              bindCtrlF
+              query={findQuery}
+              onQueryChange={(q) => {
+                setFindQuery(q);
+                setFindActive(0);
+              }}
+              placeholder={t('search.wordPlaceholder')}
+              matchExact={findExact}
+              onToggleExact={() => setFindExact((v) => !v)}
+              useRegex={findRegex}
+              onToggleRegex={() => setFindRegex((v) => !v)}
+              matchCount={findQuery.trim() ? findCount : undefined}
+              activeMatch={findCount > 0 ? findActive % findCount : undefined}
+              onPrev={() => setFindActive((i) => (findCount > 0 ? (i - 1 + findCount) % findCount : 0))}
+              onNext={() => setFindActive((i) => (findCount > 0 ? (i + 1) % findCount : 0))}
+              error={findRegexErr}
+            />
+          </>
+        )}
       </div>
 
       {payload.hasRemoteResources && (
@@ -197,7 +249,7 @@ export default function WordViewer({ payload, canEdit }: Props) {
       )}
 
       {mode === 'clean' && (
-        <article className="ufv-doc-page" dangerouslySetInnerHTML={{ __html: draftHtml }} />
+        <article ref={cleanArticleRef} className="ufv-doc-page" dangerouslySetInnerHTML={{ __html: draftHtml }} />
       )}
 
       {mode === 'edit' && (

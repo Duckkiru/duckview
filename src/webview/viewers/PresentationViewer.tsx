@@ -1,8 +1,11 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { PresentationPayload, PresentationSlide } from '../../core/protocol';
+import { compileSmartMatcher } from '../../core/textSearch';
+import { HighlightText } from '../components/HighlightText';
+import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
 import { getVsCodeApi } from '../vscodeApi';
 
@@ -17,11 +20,33 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
   const [selected, setSelected] = useState(0);
   const [editMode, setEditMode] = useState(false);
   const [presentMode, setPresentMode] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchExact, setSearchExact] = useState(false);
+  const [searchRegex, setSearchRegex] = useState(false);
+  const [hitCursor, setHitCursor] = useState(0);
 
   useEffect(() => {
     setSlides(payload.slides);
     setSelected(0);
+    setSearchQuery('');
+    setHitCursor(0);
   }, [payload]);
+
+  const { matchedSlideIndices, searchError } = useMemo(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return { matchedSlideIndices: [] as number[], searchError: undefined as string | undefined };
+    const matcher = compileSmartMatcher(trimmed, { matchExact: searchExact, useRegex: searchRegex });
+    if (matcher.error) return { matchedSlideIndices: [], searchError: matcher.error };
+    const hits: number[] = [];
+    for (let i = 0; i < slides.length; i++) {
+      const s = slides[i];
+      const hay = `${s.title}\x1f${s.texts.join('\x1f')}\x1f${s.notes}`;
+      if (matcher.test(hay)) hits.push(i);
+    }
+    return { matchedSlideIndices: hits, searchError: undefined };
+  }, [slides, searchQuery, searchExact, searchRegex]);
+
+  const matchedSlideSet = useMemo(() => new Set(matchedSlideIndices), [matchedSlideIndices]);
 
   useEffect(() => {
     if (!presentMode) return;
@@ -167,16 +192,54 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
             {t('pres.renderLibreOffice')}
           </button>
         )}
+        <SearchBar
+          compact
+          bindCtrlF
+          query={searchQuery}
+          onQueryChange={(q) => {
+            setSearchQuery(q);
+            setHitCursor(0);
+          }}
+          placeholder={t('search.slidesPlaceholder')}
+          matchExact={searchExact}
+          onToggleExact={() => setSearchExact((v) => !v)}
+          useRegex={searchRegex}
+          onToggleRegex={() => setSearchRegex((v) => !v)}
+          matchCount={searchQuery.trim() ? matchedSlideIndices.length : undefined}
+          activeMatch={matchedSlideIndices.length > 0 ? hitCursor % matchedSlideIndices.length : undefined}
+          error={searchError}
+          onPrev={() => {
+            if (matchedSlideIndices.length === 0) return;
+            const next = (hitCursor - 1 + matchedSlideIndices.length) % matchedSlideIndices.length;
+            setHitCursor(next);
+            setSelected(matchedSlideIndices[next]);
+          }}
+          onNext={() => {
+            if (matchedSlideIndices.length === 0) return;
+            const next = (hitCursor + 1) % matchedSlideIndices.length;
+            setHitCursor(next);
+            setSelected(matchedSlideIndices[next]);
+          }}
+        />
         <p className="ufv-badge">{t('pres.slidesCount', { count: slides.length })}</p>
-        {slides.map((s, idx) => (
-          <button
-            key={`${s.index}-${idx}`}
-            className={`ufv-slide-thumb ${idx === selected ? 'ufv-slide-thumb-active' : ''}`}
-            onClick={() => setSelected(idx)}
-          >
-            <strong>#{s.index}</strong> {s.title.slice(0, 48)}
-          </button>
-        ))}
+        {slides.map((s, idx) => {
+          if (searchQuery.trim() && !searchError && !matchedSlideSet.has(idx)) return null;
+          return (
+            <button
+              key={`${s.index}-${idx}`}
+              className={`ufv-slide-thumb ${idx === selected ? 'ufv-slide-thumb-active' : ''}`}
+              onClick={() => setSelected(idx)}
+            >
+              <strong>#{s.index}</strong>{' '}
+              <HighlightText
+                text={s.title.slice(0, 48)}
+                query={searchQuery}
+                matchExact={searchExact}
+                useRegex={searchRegex}
+              />
+            </button>
+          );
+        })}
       </aside>
 
       <main className="ufv-slide-stage">
@@ -299,11 +362,15 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
             ) : (
               <>
                 <section className="ufv-slide-card">
-                  <h2>{slide.title}</h2>
+                  <h2>
+                    <HighlightText text={slide.title} query={searchQuery} matchExact={searchExact} useRegex={searchRegex} />
+                  </h2>
                   {slide.texts.length > 0 && (
                     <ul>
                       {slide.texts.map((txt, i) => (
-                        <li key={i}>{txt}</li>
+                        <li key={i}>
+                          <HighlightText text={txt} query={searchQuery} matchExact={searchExact} useRegex={searchRegex} />
+                        </li>
                       ))}
                     </ul>
                   )}
@@ -318,7 +385,9 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
                 {slide.notes && (
                   <section className="ufv-notes-box">
                     <strong>{t('pres.notesLabel')}</strong>
-                    <div>{slide.notes}</div>
+                    <div>
+                      <HighlightText text={slide.notes} query={searchQuery} matchExact={searchExact} useRegex={searchRegex} />
+                    </div>
                   </section>
                 )}
               </>

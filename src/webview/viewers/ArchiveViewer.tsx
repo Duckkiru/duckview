@@ -1,8 +1,11 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ArchiveEntryInfo, ArchivePayload } from '../../core/protocol';
+import { compileSmartMatcher, searchLinesInText } from '../../core/textSearch';
+import { HighlightText } from '../components/HighlightText';
+import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
@@ -15,6 +18,10 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
   const { t } = useI18n();
   const [entriesList, setEntriesList] = useState<ArchiveEntryInfo[]>(payload.entries);
   const [filter, setFilter] = useState('');
+  const [filterExact, setFilterExact] = useState(false);
+  const [filterRegex, setFilterRegex] = useState(false);
+  const [previewQuery, setPreviewQuery] = useState('');
+  const [previewFilterLines, setPreviewFilterLines] = useState(false);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [passwordInput, setPasswordInput] = useState('');
   const [preview, setPreview] = useState<{
@@ -55,6 +62,7 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
   const openEntry = (entryPath: string, password?: string) => {
     setSelectedPath(entryPath);
     setPreview(null);
+    setPreviewQuery('');
     getVsCodeApi().postMessage({
       type: 'requestArchiveEntry',
       requestId: `${entryPath}-${Date.now()}`,
@@ -71,22 +79,39 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
     openEntry(selectedPath, pw);
   };
 
-  const q = filter.trim().toLowerCase();
-  const entries = q ? entriesList.filter((e) => e.path.toLowerCase().includes(q)) : entriesList;
+  const { entries, filterError } = useMemo(() => {
+    const trimmed = filter.trim();
+    if (!trimmed) return { entries: entriesList, filterError: undefined as string | undefined };
+    const matcher = compileSmartMatcher(trimmed, { matchExact: filterExact, useRegex: filterRegex });
+    if (matcher.error) return { entries: [], filterError: matcher.error };
+    return { entries: entriesList.filter((e) => matcher.test(e.path)), filterError: undefined };
+  }, [entriesList, filter, filterExact, filterRegex]);
+
+  const previewSearch = useMemo(() => {
+    if (!preview || preview.contentType === 'image' || !previewQuery.trim()) return null;
+    return searchLinesInText(preview.content, previewQuery);
+  }, [preview, previewQuery]);
 
   return (
     <div className="ufv-split">
       <div className="ufv-list-pane">
         <div className="ufv-sheet-bar">
-          <input
-            className="ufv-input ufv-formula-input"
+          <SearchBar
+            compact
+            bindCtrlF
+            query={filter}
+            onQueryChange={setFilter}
             placeholder={t('archive.filterPlaceholder')}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
+            matchExact={filterExact}
+            onToggleExact={() => setFilterExact((v) => !v)}
+            useRegex={filterRegex}
+            onToggleRegex={() => setFilterRegex((v) => !v)}
+            matchCount={filter.trim() ? entries.length : undefined}
+            error={filterError}
           />
-          <span className="ufv-badge">{entries.length}</span>
         </div>
         <div className="ufv-sheet-bar">
+          <span className="ufv-badge">{entries.length}</span>
           {canEdit && (
             <button
               className="ufv-btn ufv-btn-primary"
@@ -112,7 +137,7 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
           >
             <span>
               {entry.isEncrypted ? '🔒 ' : ''}
-              {entry.path}
+              <HighlightText text={entry.path} query={filter} matchExact={filterExact} useRegex={filterRegex} />
             </span>
             <span className="ufv-badge">
               {entry.isEncrypted && entry.encryptionMethod && entry.encryptionMethod !== 'none'
@@ -208,7 +233,43 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
             {preview.contentType === 'image' ? (
               <img className="ufv-svg-img" src={preview.content} alt={preview.entryPath} />
             ) : (
-              <pre className="ufv-code-pre">{preview.content}</pre>
+              <>
+                <div className="ufv-sheet-bar">
+                  <SearchBar
+                    query={previewQuery}
+                    onQueryChange={setPreviewQuery}
+                    placeholder={t('search.previewPlaceholder')}
+                    matchCount={previewSearch ? previewSearch.matchingLineIndices.length : undefined}
+                    trailing={
+                      <button
+                        type="button"
+                        className={`ufv-btn ufv-btn-ghost ${previewFilterLines ? 'ufv-btn-active' : ''}`}
+                        title={t('search.filterLinesTitle')}
+                        onClick={() => setPreviewFilterLines((v) => !v)}
+                      >
+                        {t('search.filterLinesBtn')}
+                      </button>
+                    }
+                  />
+                </div>
+                {previewSearch ? (
+                  <div className="ufv-line-list">
+                    {(previewFilterLines
+                      ? previewSearch.matchingLineIndices
+                      : previewSearch.lines.map((_, idx) => idx)
+                    ).map((lineIdx) => (
+                      <div key={lineIdx} className="ufv-line-row">
+                        <span className="ufv-line-num">{lineIdx + 1}</span>
+                        <span className="ufv-line-text">
+                          <HighlightText text={previewSearch.lines[lineIdx]} query={previewQuery} />
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <pre className="ufv-code-pre">{preview.content}</pre>
+                )}
+              </>
             )}
           </div>
         )}

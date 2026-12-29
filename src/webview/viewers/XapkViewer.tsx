@@ -3,6 +3,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { XapkEntryCategory, XapkPayload } from '../../core/protocol';
+import { compileSmartMatcher } from '../../core/textSearch';
+import { HighlightText } from '../components/HighlightText';
+import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
@@ -41,6 +44,9 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [filter, setFilter] = useState('');
+  const [filterExact, setFilterExact] = useState(false);
+  const [filterRegex, setFilterRegex] = useState(false);
+  const [previewQuery, setPreviewQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | XapkEntryCategory>('all');
   const [showAllPermissions, setShowAllPermissions] = useState(false);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -87,14 +93,16 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
     });
   };
 
-  const filteredEntries = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    return payload.entries.filter((entry) => {
-      if (categoryFilter !== 'all' && entry.category !== categoryFilter) return false;
-      if (q && !entry.path.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [payload.entries, filter, categoryFilter]);
+  const { filteredEntries, filterError } = useMemo(() => {
+    const trimmed = filter.trim();
+    const byCat = payload.entries.filter(
+      (entry) => categoryFilter === 'all' || entry.category === categoryFilter,
+    );
+    if (!trimmed) return { filteredEntries: byCat, filterError: undefined as string | undefined };
+    const matcher = compileSmartMatcher(trimmed, { matchExact: filterExact, useRegex: filterRegex });
+    if (matcher.error) return { filteredEntries: [], filterError: matcher.error };
+    return { filteredEntries: byCat.filter((e) => matcher.test(e.path)), filterError: undefined };
+  }, [payload.entries, filter, filterExact, filterRegex, categoryFilter]);
 
   const selectedEntry = useMemo(
     () => (selectedPath ? payload.entries.find((e) => e.path === selectedPath) ?? null : null),
@@ -322,13 +330,19 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
         <div className="ufv-split">
           <div className="ufv-list-pane">
             <div className="ufv-sheet-bar">
-              <input
-                className="ufv-input"
+              <SearchBar
+                compact
+                bindCtrlF
+                query={filter}
+                onQueryChange={setFilter}
                 placeholder={t('xapk.filterPlaceholder')}
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
+                matchExact={filterExact}
+                onToggleExact={() => setFilterExact((v) => !v)}
+                useRegex={filterRegex}
+                onToggleRegex={() => setFilterRegex((v) => !v)}
+                matchCount={filter.trim() ? filteredEntries.length : undefined}
+                error={filterError}
               />
-              <span className="ufv-badge">{filteredEntries.length}</span>
             </div>
             <div className="ufv-sheet-bar">
               {CATEGORY_FILTERS.map((cat) => (
@@ -350,7 +364,7 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
               >
                 <span>
                   {entry.isEncrypted ? '[ENC] ' : ''}
-                  {entry.path}
+                  <HighlightText text={entry.path} query={filter} matchExact={filterExact} useRegex={filterRegex} />
                 </span>
                 <span className="ufv-badge">{formatBytes(entry.uncompressedSize)}</span>
               </button>
@@ -389,7 +403,18 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
                 {preview.contentType === 'image' && isSafeImageDataUri(preview.content) ? (
                   <img className="ufv-svg-img" src={preview.content} alt={preview.entryPath} />
                 ) : (
-                  <pre className="ufv-code-pre">{preview.content}</pre>
+                  <>
+                    <div className="ufv-sheet-bar">
+                      <SearchBar
+                        query={previewQuery}
+                        onQueryChange={setPreviewQuery}
+                        placeholder={t('search.previewPlaceholder')}
+                      />
+                    </div>
+                    <pre className="ufv-code-pre">
+                      <HighlightText text={preview.content} query={previewQuery} />
+                    </pre>
+                  </>
                 )}
               </div>
             )}

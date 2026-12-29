@@ -2,6 +2,8 @@
 // All Rights Reserved.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { compileSmartMatcher } from '../../core/textSearch';
+import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
 import { getVsCodeApi } from '../vscodeApi';
 import {
@@ -34,6 +36,9 @@ export default function ErdDesigner({ graph, onSelectTable }: Props) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [search, setSearch] = useState('');
+  const [searchExact, setSearchExact] = useState(false);
+  const [searchRegex, setSearchRegex] = useState(false);
+  const [matchCursor, setMatchCursor] = useState(0);
   const [selectedTable, setSelectedTable] = useState<string | null>(null);
   const [viewportSize, setViewportSize] = useState({ w: 900, h: 600 });
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -78,7 +83,22 @@ export default function ErdDesigner({ graph, onSelectTable }: Props) {
     return m;
   }, [graph.tables]);
 
-  const searchLower = search.trim().toLowerCase();
+  const { matchedTableSet, matchedTableList, searchError } = useMemo(() => {
+    const trimmed = search.trim();
+    const set = new Set<string>();
+    const list: string[] = [];
+    if (!trimmed) return { matchedTableSet: set, matchedTableList: list, searchError: undefined as string | undefined };
+    const matcher = compileSmartMatcher(trimmed, { matchExact: searchExact, useRegex: searchRegex });
+    if (matcher.error) return { matchedTableSet: set, matchedTableList: list, searchError: matcher.error };
+    for (const tb of graph.tables) {
+      const hay = `${tb.name}\x1f${tb.columns.map((c) => c.name).join('\x1f')}`;
+      if (matcher.test(hay)) {
+        set.add(tb.name.toLowerCase());
+        list.push(tb.name);
+      }
+    }
+    return { matchedTableSet: set, matchedTableList: list, searchError: undefined };
+  }, [graph.tables, search, searchExact, searchRegex]);
 
   const canvasBounds = useMemo(() => {
     let w = initialLayout.width;
@@ -234,16 +254,32 @@ ${nodeSvg}
   return (
     <div className="ufv-erd-root">
       <div className="ufv-sheet-bar">
-        <input
-          className="ufv-input ufv-search-input"
-          placeholder={t('erd.searchPlaceholder')}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && searchLower) {
-              const found = nodes.find((n) => n.name.toLowerCase().includes(searchLower));
-              if (found) focusTable(found.name);
-            }
+        <SearchBar
+          bindCtrlF
+          query={search}
+          onQueryChange={(val) => {
+            setSearch(val);
+            setMatchCursor(0);
+          }}
+          placeholder={t('search.erdPlaceholder')}
+          matchExact={searchExact}
+          onToggleExact={() => setSearchExact((v) => !v)}
+          useRegex={searchRegex}
+          onToggleRegex={() => setSearchRegex((v) => !v)}
+          matchCount={search.trim() ? matchedTableList.length : undefined}
+          activeMatch={matchedTableList.length > 0 ? matchCursor % matchedTableList.length : undefined}
+          error={searchError}
+          onPrev={() => {
+            if (matchedTableList.length === 0) return;
+            const next = (matchCursor - 1 + matchedTableList.length) % matchedTableList.length;
+            setMatchCursor(next);
+            focusTable(matchedTableList[next]);
+          }}
+          onNext={() => {
+            if (matchedTableList.length === 0) return;
+            const next = (matchCursor + 1) % matchedTableList.length;
+            setMatchCursor(next);
+            focusTable(matchedTableList[next]);
           }}
         />
         <select
@@ -351,10 +387,10 @@ ${nodeSvg}
               const table = tableMap.get(node.name.toLowerCase());
               if (!table) return null;
               const isSelected = selectedTable?.toLowerCase() === node.name.toLowerCase();
-              const isMatch = searchLower.length > 0 && node.name.toLowerCase().includes(searchLower);
+              const isMatch = search.trim().length > 0 && matchedTableSet.has(node.name.toLowerCase());
               const isDim =
                 (selectedTable !== null && !connectedToSelected.has(node.name.toLowerCase())) ||
-                (searchLower.length > 0 && !isMatch && !isSelected);
+                (search.trim().length > 0 && !isMatch && !isSelected);
               const shownCols = table.columns.slice(0, ERD_MAX_VISIBLE_COLS);
               const hiddenCols = table.columns.length - shownCols.length;
 

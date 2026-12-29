@@ -773,7 +773,7 @@ export type WebviewToHostMessage =
   | { type: 'sqliteGetOverview' }
   | { type: 'sqliteGetStructure'; name: string }
   | { type: 'sqliteGetErd' }
-  | { type: 'sqliteBrowse'; table: string; offset?: number; limit?: number; filter?: string; sortCol?: string; sortAsc?: boolean }
+  | { type: 'sqliteBrowse'; table: string; offset?: number; limit?: number; filter?: string; filterCol?: string; sortCol?: string; sortAsc?: boolean }
   | { type: 'sqliteRunSql'; queryId: string; sql: string; maxRows?: number }
   | { type: 'sqliteCancelSql'; queryId: string }
   | { type: 'sqliteInsertRow'; table: string; values: Record<string, unknown> }

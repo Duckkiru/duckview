@@ -5,6 +5,7 @@ Extension xem, sửa và quản lý nhiều định dạng file trực tiếp tr
 ## Tác dụng chính
 
 - Mở và chỉnh sửa nhanh tài liệu, bảng tính, slide, PDF, database, file nén, media… ngay trong tab IDE.
+- **Tìm kiếm & lọc toàn diện (`Ctrl+F`):** đồng bộ trên mọi định dạng (Excel, SQLite, SQL Dump, ERD, Word, PDF, Slide, EPUB, Email, Notebook, Text/SVG, Archive/XAPK, Hex & Font) — hỗ trợ tìm **tiếng Việt không dấu**, `|` (HOẶC), `-` (loại trừ), `"cụm từ"`, `Aa` (chính xác), `.*` (Regex an toàn), tô sáng `<mark>` và nhảy kết quả `‹ ›`.
 - **Chế độ Đọc trước (`Read-First`) & Hot Exit:** mọi file luôn mở ở chế độ **👁 Xem** trước; muốn sửa bấm **✏ Sửa** (hỏi xác nhận 1 lần mỗi tab, đã hỗ trợ **Hot Exit** khôi phục bản nháp chưa lưu khi mở lại IDE).
 - Hỗ trợ giao diện **Sáng / Tối / Theo IDE** và song ngữ **Tiếng Anh / Tiếng Việt (`EN | VI`)** đổi trực tiếp ngay trên thanh công cụ (đồng bộ mọi tab, tự nhận ngôn ngữ IDE khi đặt `auto`).
 - Lưu an toàn (`Ctrl+S`), tự sao lưu `.bak` nguyên tử lần đầu; file đời cũ (`.xls`, `.doc`, `.ppt`) gợi ý **Save As** sang định dạng mới (`.xlsx`, `.docx`, `.pptx`) để giữ nguyên file gốc.

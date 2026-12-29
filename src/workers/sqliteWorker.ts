@@ -3,6 +3,7 @@
 
 import { parentPort } from 'node:worker_threads';
 import { existsSync, readFileSync } from 'node:fs';
+import { foldVietnameseAccents, splitOrClauses, tokenizeSearchClause } from '../core/textSearch';
 
 type SqlBindValue = number | string | Uint8Array | null;
 
@@ -27,6 +28,7 @@ interface SqlJsDatabase {
   getRowsModified(): number;
   export(): Uint8Array;
   close(): void;
+  create_function?: (name: string, fn: (...args: unknown[]) => unknown) => void;
 }
 
 interface SqlJsInitOptions {
@@ -124,6 +126,7 @@ export interface SqliteBrowseOptions {
   offset?: number;
   limit?: number;
   filter?: string;
+  filterCol?: string;
   sortCol?: string;
   sortAsc?: boolean;
 }
@@ -533,6 +536,7 @@ interface ObjectMeta {
 export class SqliteEngine {
   private db: SqlJsDatabase | null = null;
   private editMode = false;
+  private hasFoldFn = false;
 
   async open(bytes: Uint8Array, wasmPath: string): Promise<SqliteOpenResult> {
     this.close();
@@ -542,6 +546,17 @@ export class SqliteEngine {
     try {
       db.run('PRAGMA query_only = ON;');
       db.run('PRAGMA trusted_schema = OFF;');
+      this.hasFoldFn = false;
+      if (typeof db.create_function === 'function') {
+        try {
+          db.create_function('ufv_fold', (v: unknown) =>
+            v === null || v === undefined ? '' : foldVietnameseAccents(String(v)),
+          );
+          this.hasFoldFn = true;
+        } catch {
+          this.hasFoldFn = false;
+        }
+      }
       this.db = db;
       this.editMode = false;
       return {
@@ -773,12 +788,42 @@ export class SqliteEngine {
     let whereSql = '';
     const filter = options.filter?.trim() ?? '';
     if (filter.length > 0 && colNames.length > 0) {
-      const pattern = `%${escapeLikePattern(filter)}%`;
-      const predicates = colNames.map((c) => {
-        whereParams.push(pattern);
-        return `CAST(${quoteIdent(c)} AS TEXT) LIKE ? ESCAPE '\\'`;
-      });
-      whereSql = ` WHERE ${predicates.join(' OR ')}`;
+      let targetCols = colNames;
+      if (options.filterCol) {
+        const matched = colNames.find((c) => c.toLowerCase() === options.filterCol!.toLowerCase());
+        if (matched) targetCols = [matched];
+      }
+
+      const orClauses = splitOrClauses(filter);
+      const orSqlParts: string[] = [];
+      for (const clause of orClauses) {
+        const tokens = tokenizeSearchClause(clause);
+        const andSqlParts: string[] = [];
+        for (const rawTok of tokens) {
+          let negated = false;
+          let tok = rawTok;
+          if (tok.startsWith('-') && tok.length > 1) {
+            negated = true;
+            tok = tok.slice(1);
+          }
+          if (!tok) continue;
+          const pattern = `%${escapeLikePattern(this.hasFoldFn ? foldVietnameseAccents(tok) : tok)}%`;
+          const colPreds = targetCols.map((c) => {
+            whereParams.push(pattern);
+            return this.hasFoldFn
+              ? `ufv_fold(CAST(${quoteIdent(c)} AS TEXT)) LIKE ? ESCAPE '\\'`
+              : `CAST(${quoteIdent(c)} AS TEXT) LIKE ? ESCAPE '\\'`;
+          });
+          const groupSql = `(${colPreds.join(' OR ')})`;
+          andSqlParts.push(negated ? `NOT ${groupSql}` : groupSql);
+        }
+        if (andSqlParts.length > 0) {
+          orSqlParts.push(`(${andSqlParts.join(' AND ')})`);
+        }
+      }
+      if (orSqlParts.length > 0) {
+        whereSql = ` WHERE ${orSqlParts.join(' OR ')}`;
+      }
     }
 
     let orderSql = '';

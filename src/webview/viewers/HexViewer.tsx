@@ -1,8 +1,11 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { HexChunkData, HexPayload } from '../../core/protocol';
+import { compileSmartMatcher } from '../../core/textSearch';
+import { HighlightText } from '../components/HighlightText';
+import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
@@ -32,11 +35,29 @@ export default function HexViewer({ payload, canEdit }: Props) {
   const [patchedBytes, setPatchedBytes] = useState<Map<number, number>>(new Map());
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMode, setSearchMode] = useState<'text' | 'hex'>('text');
+  const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
   const [searchMatches, setSearchMatches] = useState<number[]>([]);
+  const [matchLength, setMatchLength] = useState(0);
   const [matchIdx, setMatchIdx] = useState(0);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [pendingSelectOffset, setPendingSelectOffset] = useState<number | null>(null);
+  const [stringsQuery, setStringsQuery] = useState('');
+  const [stringsExact, setStringsExact] = useState(false);
+  const [stringsRegex, setStringsRegex] = useState(false);
+  const hexSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && tab === 'hex') {
+        e.preventDefault();
+        hexSearchInputRef.current?.focus();
+        hexSearchInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tab]);
 
   useEffect(() => {
     setChunk(payload.initialChunk);
@@ -63,6 +84,7 @@ export default function HexViewer({ payload, canEdit }: Props) {
         } else {
           setSearchError(null);
           setSearchMatches(msg.matches);
+          setMatchLength(msg.patternLength);
           setMatchIdx(0);
           if (msg.matches.length > 0) {
             const first = msg.matches[0];
@@ -119,10 +141,21 @@ export default function HexViewer({ payload, canEdit }: Props) {
       requestId: `hex-find-${Date.now()}`,
       query: searchQuery.trim(),
       mode: searchMode,
-      caseInsensitive: searchMode === 'text',
+      caseInsensitive: searchMode === 'text' && !searchCaseSensitive,
       startOffset: 0,
     });
   };
+
+  const { filteredStrings, stringsError } = useMemo(() => {
+    const trimmed = stringsQuery.trim();
+    if (!trimmed) return { filteredStrings: payload.stringsSample, stringsError: undefined as string | undefined };
+    const matcher = compileSmartMatcher(trimmed, { matchExact: stringsExact, useRegex: stringsRegex });
+    if (matcher.error) return { filteredStrings: [], stringsError: matcher.error };
+    return { filteredStrings: payload.stringsSample.filter((s) => matcher.test(s)), stringsError: undefined };
+  }, [payload.stringsSample, stringsQuery, stringsExact, stringsRegex]);
+
+  const activeMatchStart = searchMatches.length > 0 ? searchMatches[matchIdx] : -1;
+  const activeMatchEnd = activeMatchStart >= 0 && matchLength > 0 ? activeMatchStart + matchLength : -1;
 
   const jumpToMatch = (nextIdx: number) => {
     if (searchMatches.length === 0) return;
@@ -245,12 +278,48 @@ export default function HexViewer({ payload, canEdit }: Props) {
               <option value="text">Text</option>
               <option value="hex">Hex</option>
             </select>
-            <input
-              className="ufv-input"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={searchMode === 'hex' ? t('hex.searchPlaceholderHex') : t('hex.searchPlaceholderText')}
-            />
+            <div className="ufv-search-wrap">
+              <input
+                ref={hexSearchInputRef}
+                className="ufv-input ufv-search-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSearchQuery('');
+                    setSearchMatches([]);
+                    setMatchLength(0);
+                    setSearchError(null);
+                  }
+                }}
+                placeholder={searchMode === 'hex' ? t('hex.searchPlaceholderHex') : t('hex.searchPlaceholderText')}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="ufv-search-clear"
+                  title={t('sheet.filterClearTitle')}
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchMatches([]);
+                    setMatchLength(0);
+                    setSearchError(null);
+                  }}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            {searchMode === 'text' && (
+              <button
+                type="button"
+                className={`ufv-btn ufv-btn-ghost ${searchCaseSensitive ? 'ufv-btn-active' : ''}`}
+                title={t('search.hexCaseTitle')}
+                onClick={() => setSearchCaseSensitive((v) => !v)}
+              >
+                Aa
+              </button>
+            )}
             <button className="ufv-btn ufv-btn-primary" type="submit" disabled={searching}>
               {searching ? t('common.searching') : t('common.search')}
             </button>
@@ -277,9 +346,34 @@ export default function HexViewer({ payload, canEdit }: Props) {
       )}
 
       {tab === 'strings' ? (
-        <pre className="ufv-code-pre">
-          {payload.stringsSample.join('\n') || t('hex.noStrings')}
-        </pre>
+        <div className="ufv-db-browse">
+          <div className="ufv-sheet-bar">
+            <SearchBar
+              bindCtrlF
+              query={stringsQuery}
+              onQueryChange={setStringsQuery}
+              placeholder={t('search.stringsPlaceholder')}
+              matchExact={stringsExact}
+              onToggleExact={() => setStringsExact((v) => !v)}
+              useRegex={stringsRegex}
+              onToggleRegex={() => setStringsRegex((v) => !v)}
+              matchCount={stringsQuery.trim() ? filteredStrings.length : undefined}
+              error={stringsError}
+            />
+          </div>
+          <pre className="ufv-code-pre">
+            {filteredStrings.length > 0 ? (
+              <HighlightText
+                text={filteredStrings.join('\n')}
+                query={stringsQuery}
+                matchExact={stringsExact}
+                useRegex={stringsRegex}
+              />
+            ) : (
+              t('hex.noStrings')
+            )}
+          </pre>
+        </div>
       ) : (
         <div className="ufv-hex-layout">
           <div className="ufv-hex-dump">
@@ -292,10 +386,11 @@ export default function HexViewer({ payload, canEdit }: Props) {
                     const absOff = chunk.offset + localIdx;
                     const isSel = localIdx === selectedLocalIdx;
                     const isDirty = patchedBytes.has(absOff);
+                    const isMatchByte = activeMatchStart >= 0 && absOff >= activeMatchStart && absOff < activeMatchEnd;
                     return (
                       <span
                         key={j}
-                        className={`ufv-hex-byte ${isSel ? 'ufv-hex-byte-selected' : ''} ${isDirty ? 'ufv-hex-byte-dirty' : ''}`}
+                        className={`ufv-hex-byte ${isSel ? 'ufv-hex-byte-selected' : ''} ${isDirty ? 'ufv-hex-byte-dirty' : ''} ${isMatchByte && !isSel ? 'ufv-hex-byte-match' : ''}`}
                         onClick={() => setSelectedLocalIdx(localIdx)}
                       >
                         {b.toString(16).padStart(2, '0').toUpperCase()}

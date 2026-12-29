@@ -1598,6 +1598,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
                 offset: msg.offset,
                 limit: msg.limit,
                 filter: msg.filter,
+                filterCol: msg.filterCol,
                 sortCol: msg.sortCol,
                 sortAsc: msg.sortAsc,
               },

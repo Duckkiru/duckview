@@ -3,6 +3,9 @@
 
 import { useMemo, useState } from 'react';
 import type { SqlDumpPayload } from '../../core/protocol';
+import { compileSmartMatcher, matchesSmartText, searchLinesInText } from '../../core/textSearch';
+import { HighlightText } from '../components/HighlightText';
+import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
 import { getVsCodeApi } from '../vscodeApi';
 import ErdDesigner from './ErdDesigner';
@@ -25,10 +28,62 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<DumpTab>('overview');
   const [activeTableName, setActiveTableName] = useState<string | null>(payload.tables[0]?.name ?? null);
+  const [sidebarFilter, setSidebarFilter] = useState('');
+  const [rowQuery, setRowQuery] = useState('');
+  const [rowFilterCol, setRowFilterCol] = useState<number>(-1);
+  const [rowMatchExact, setRowMatchExact] = useState(false);
+  const [rowUseRegex, setRowUseRegex] = useState(false);
+
+  const [sourceQuery, setSourceQuery] = useState('');
+  const [sourceExact, setSourceExact] = useState(false);
+  const [sourceRegex, setSourceRegex] = useState(false);
+  const [sourceFilterLines, setSourceFilterLines] = useState(false);
+  const [sourceMatchIdx, setSourceMatchIdx] = useState(0);
 
   const activeTable = useMemo(
-    () => payload.tables.find((t) => t.name === activeTableName) ?? null,
+    () => payload.tables.find((tRow) => tRow.name === activeTableName) ?? null,
     [payload.tables, activeTableName],
+  );
+
+  const filteredTables = useMemo(
+    () =>
+      sidebarFilter.trim()
+        ? payload.tables.filter((tb) => matchesSmartText(tb.name, sidebarFilter).matched)
+        : payload.tables,
+    [payload.tables, sidebarFilter],
+  );
+
+  const filteredViews = useMemo(
+    () =>
+      sidebarFilter.trim()
+        ? payload.views.filter((v) => matchesSmartText(v.name, sidebarFilter).matched)
+        : payload.views,
+    [payload.views, sidebarFilter],
+  );
+
+  const { filteredSampleRows, rowFilterError } = useMemo(() => {
+    if (!activeTable) return { filteredSampleRows: [] as Array<{ row: unknown[]; idx: number }>, rowFilterError: undefined as string | undefined };
+    const all = activeTable.sampleRows.map((row, idx) => ({ row, idx }));
+    if (!rowQuery.trim()) return { filteredSampleRows: all, rowFilterError: undefined };
+    const matcher = compileSmartMatcher(rowQuery, { matchExact: rowMatchExact, useRegex: rowUseRegex });
+    if (matcher.error) return { filteredSampleRows: [], rowFilterError: matcher.error };
+    const matched = all.filter(({ row }) => {
+      if (rowFilterCol >= 0) {
+        return matcher.test(formatCell(row[rowFilterCol]));
+      }
+      return matcher.test(row.map((v) => formatCell(v)).join('\x1f'));
+    });
+    return { filteredSampleRows: matched, rowFilterError: undefined };
+  }, [activeTable, rowQuery, rowFilterCol, rowMatchExact, rowUseRegex]);
+
+  const rawSourceText = useMemo(
+    () => payload.rawSourcePreview ?? payload.tables.map((tb) => tb.rawDdl).join('\n\n'),
+    [payload.rawSourcePreview, payload.tables],
+  );
+
+  const sourceSearch = useMemo(
+    () => searchLinesInText(rawSourceText, sourceQuery, { matchExact: sourceExact, useRegex: sourceRegex }),
+    [rawSourceText, sourceQuery, sourceExact, sourceRegex],
   );
 
   const tableIndexes = useMemo(
@@ -109,31 +164,43 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
             <span className="ufv-badge">{dialectLabel}</span>
           </div>
         </div>
+        <SearchBar
+          compact
+          query={sidebarFilter}
+          onQueryChange={setSidebarFilter}
+          placeholder={t('search.sidebarFilterPlaceholder')}
+        />
         <div className="ufv-db-object-list">
-          {payload.tables.map((t) => (
+          {filteredTables.map((tb) => (
             <button
-              key={t.name}
-              className={`ufv-db-obj-btn ${activeTableName === t.name ? 'ufv-db-obj-active' : ''}`}
+              key={tb.name}
+              className={`ufv-db-obj-btn ${activeTableName === tb.name ? 'ufv-db-obj-active' : ''}`}
               onClick={() => {
-                setActiveTableName(t.name);
+                setActiveTableName(tb.name);
+                setRowQuery('');
+                setRowFilterCol(-1);
                 if (activeTab === 'overview') setActiveTab('structure');
               }}
             >
               <span className="ufv-db-obj-main">
                 <span className="ufv-kind-tag ufv-kind-table">T</span>
-                <span className="ufv-db-obj-name">{t.name}</span>
+                <span className="ufv-db-obj-name">
+                  <HighlightText text={tb.name} query={sidebarFilter} />
+                </span>
               </span>
               <span className="ufv-meta-muted">
-                {t.totalInsertedRowsSeen}
-                {t.sampleTruncated ? '+' : ''}
+                {tb.totalInsertedRowsSeen}
+                {tb.sampleTruncated ? '+' : ''}
               </span>
             </button>
           ))}
-          {payload.views.map((v) => (
+          {filteredViews.map((v) => (
             <div key={v.name} className="ufv-db-obj-btn ufv-db-obj-static">
               <span className="ufv-db-obj-main">
                 <span className="ufv-kind-tag ufv-kind-view">V</span>
-                <span className="ufv-db-obj-name">{v.name}</span>
+                <span className="ufv-db-obj-name">
+                  <HighlightText text={v.name} query={sidebarFilter} />
+                </span>
               </span>
               <span className="ufv-meta-muted">view</span>
             </div>
@@ -406,9 +473,34 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
         {activeTab === 'browse' && activeTable && (
           <div className="ufv-db-browse">
             <div className="ufv-sheet-bar">
+              <SearchBar
+                bindCtrlF
+                query={rowQuery}
+                onQueryChange={setRowQuery}
+                matchExact={rowMatchExact}
+                onToggleExact={() => setRowMatchExact((v) => !v)}
+                useRegex={rowUseRegex}
+                onToggleRegex={() => setRowUseRegex((v) => !v)}
+                matchCount={rowQuery.trim() ? filteredSampleRows.length : undefined}
+                error={rowFilterError}
+                leading={
+                  <select
+                    className="ufv-select ufv-filter-col-select"
+                    value={rowFilterCol}
+                    onChange={(e) => setRowFilterCol(Number(e.target.value))}
+                  >
+                    <option value={-1}>{t('search.allCols')}</option>
+                    {activeTable.sampleColumns.map((col, idx) => (
+                      <option key={`${col}_${idx}`} value={idx}>
+                        {col}
+                      </option>
+                    ))}
+                  </select>
+                }
+              />
               <span className="ufv-meta-muted">
                 {t('sqlDump.showingSample', {
-                  shown: activeTable.sampleRows.length,
+                  shown: filteredSampleRows.length,
                   total: activeTable.totalInsertedRowsSeen,
                 })}
                 {activeTable.sampleTruncated ? t('sqlDump.sampleTruncated') : ''}
@@ -424,32 +516,44 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
                   <tr>
                     <th className="ufv-row-num">#</th>
                     {activeTable.sampleColumns.map((col, idx) => (
-                      <th key={`${col}_${idx}`}>{col}</th>
+                      <th key={`${col}_${idx}`} className={rowFilterCol === idx ? 'ufv-col-th-filtered' : ''}>
+                        {col}
+                      </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {activeTable.sampleRows.map((row, rIdx) => (
-                    <tr key={rIdx}>
-                      <td className="ufv-row-num">{rIdx + 1}</td>
+                  {filteredSampleRows.map(({ row, idx: origIdx }) => (
+                    <tr key={origIdx}>
+                      <td className="ufv-row-num">{origIdx + 1}</td>
                       {activeTable.sampleColumns.map((_, cIdx) => {
                         const v = row[cIdx];
+                        const str = formatCell(v);
                         return (
                           <td key={cIdx}>
                             {v === null || v === undefined ? (
                               <span className="ufv-null-badge">NULL</span>
+                            ) : rowQuery.trim() && (rowFilterCol < 0 || rowFilterCol === cIdx) ? (
+                              <HighlightText
+                                text={str}
+                                query={rowQuery}
+                                matchExact={rowMatchExact}
+                                useRegex={rowUseRegex}
+                              />
                             ) : (
-                              formatCell(v)
+                              str
                             )}
                           </td>
                         );
                       })}
                     </tr>
                   ))}
-                  {activeTable.sampleRows.length === 0 && (
+                  {filteredSampleRows.length === 0 && (
                     <tr>
                       <td colSpan={activeTable.sampleColumns.length + 1} className="ufv-meta-muted">
-                        {t('sqlDump.noInserts')}
+                        {rowQuery.trim()
+                          ? t('sheet.filterNoMatches', { query: rowQuery.trim() })
+                          : t('sqlDump.noInserts')}
                       </td>
                     </tr>
                   )}
@@ -472,10 +576,83 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
         )}
 
         {activeTab === 'source' && (
-          <div className="ufv-db-scroll">
-            <pre className="ufv-code-pre ufv-enc-pre">
-              {payload.rawSourcePreview ?? payload.tables.map((t) => t.rawDdl).join('\n\n')}
-            </pre>
+          <div className="ufv-db-browse">
+            <div className="ufv-sheet-bar">
+              <SearchBar
+                bindCtrlF
+                query={sourceQuery}
+                onQueryChange={(q) => {
+                  setSourceQuery(q);
+                  setSourceMatchIdx(0);
+                }}
+                matchExact={sourceExact}
+                onToggleExact={() => setSourceExact((v) => !v)}
+                useRegex={sourceRegex}
+                onToggleRegex={() => setSourceRegex((v) => !v)}
+                matchCount={sourceQuery.trim() ? sourceSearch.matchingLineIndices.length : undefined}
+                activeMatch={
+                  sourceSearch.matchingLineIndices.length > 0
+                    ? sourceMatchIdx % sourceSearch.matchingLineIndices.length
+                    : undefined
+                }
+                onPrev={() =>
+                  setSourceMatchIdx((i) =>
+                    sourceSearch.matchingLineIndices.length > 0
+                      ? (i - 1 + sourceSearch.matchingLineIndices.length) % sourceSearch.matchingLineIndices.length
+                      : 0,
+                  )
+                }
+                onNext={() =>
+                  setSourceMatchIdx((i) =>
+                    sourceSearch.matchingLineIndices.length > 0
+                      ? (i + 1) % sourceSearch.matchingLineIndices.length
+                      : 0,
+                  )
+                }
+                error={sourceSearch.error}
+                trailing={
+                  <button
+                    type="button"
+                    className={`ufv-btn ufv-btn-ghost ${sourceFilterLines ? 'ufv-btn-active' : ''}`}
+                    title={t('search.filterLinesTitle')}
+                    onClick={() => setSourceFilterLines((v) => !v)}
+                  >
+                    {t('search.filterLinesBtn')}
+                  </button>
+                }
+              />
+            </div>
+            <div className="ufv-db-scroll">
+              {sourceQuery.trim() ? (
+                <div className="ufv-line-list">
+                  {(sourceFilterLines
+                    ? sourceSearch.matchingLineIndices
+                    : sourceSearch.lines.map((_, idx) => idx)
+                  ).map((lineIdx) => {
+                    const activeLine =
+                      sourceSearch.matchingLineIndices.length > 0
+                        ? sourceSearch.matchingLineIndices[sourceMatchIdx % sourceSearch.matchingLineIndices.length]
+                        : -1;
+                    return (
+                      <div key={lineIdx} className="ufv-line-row">
+                        <span className="ufv-line-num">{lineIdx + 1}</span>
+                        <span className="ufv-line-text">
+                          <HighlightText
+                            text={sourceSearch.lines[lineIdx]}
+                            query={sourceQuery}
+                            matchExact={sourceExact}
+                            useRegex={sourceRegex}
+                            activeMatchIndex={lineIdx === activeLine ? 0 : -1}
+                          />
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <pre className="ufv-code-pre ufv-enc-pre">{rawSourceText}</pre>
+              )}
+            </div>
           </div>
         )}
       </main>

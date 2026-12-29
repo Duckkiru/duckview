@@ -12,6 +12,9 @@ import type {
   SqliteSqlData,
   SqliteStructureInfo,
 } from '../../core/protocol';
+import { matchesSmartText } from '../../core/textSearch';
+import { HighlightText } from '../components/HighlightText';
+import { SearchBar } from '../components/SearchBar';
 import { useI18n, type I18nContextValue } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 import ErdDesigner from './ErdDesigner';
@@ -123,7 +126,9 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
   const [activeTable, setActiveTable] = useState<string | null>(payload.overview?.tables[0]?.name ?? null);
   const [structure, setStructure] = useState<SqliteStructureInfo | null>(null);
   const [browseData, setBrowseData] = useState<SqliteBrowseData | null>(null);
+  const [sidebarFilter, setSidebarFilter] = useState('');
   const [browseFilter, setBrowseFilter] = useState('');
+  const [browseFilterCol, setBrowseFilterCol] = useState<string>('');
   const [browseOffset, setBrowseOffset] = useState(0);
   const [sortCol, setSortCol] = useState<string | undefined>(undefined);
   const [sortAsc, setSortAsc] = useState(true);
@@ -171,7 +176,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
 
   const requestTableData = (
     tableName: string,
-    opts?: { offset?: number; filter?: string; sortCol?: string; sortAsc?: boolean },
+    opts?: { offset?: number; filter?: string; filterCol?: string; sortCol?: string; sortAsc?: boolean },
   ) => {
     setSelectedRows(new Set());
     setEditingCell(null);
@@ -182,6 +187,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
       offset: opts?.offset ?? 0,
       limit: 200,
       filter: opts?.filter ?? '',
+      filterCol: opts?.filterCol || undefined,
       sortCol: opts?.sortCol,
       sortAsc: opts?.sortAsc,
     });
@@ -302,18 +308,37 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
   const selectTable = (name: string, switchToBrowse = false) => {
     setActiveTable(name);
     setBrowseFilter('');
+    setBrowseFilterCol('');
     setBrowseOffset(0);
     setSortCol(undefined);
     setSortAsc(true);
     setSqlInput(`SELECT * FROM "${name.replace(/"/g, '""')}" LIMIT 200;`);
-    requestTableData(name, { offset: 0, filter: '' });
+    requestTableData(name, { offset: 0, filter: '', filterCol: '' });
     if (switchToBrowse) setActiveTab('browse');
   };
 
-  const runBrowseRefresh = (offset = browseOffset, nextFilter = browseFilter, nextSortCol = sortCol, nextSortAsc = sortAsc) => {
+  const runBrowseRefresh = (
+    offset = browseOffset,
+    nextFilter = browseFilter,
+    nextSortCol = sortCol,
+    nextSortAsc = sortAsc,
+    nextFilterCol = browseFilterCol,
+  ) => {
     if (!activeTable) return;
-    requestTableData(activeTable, { offset, filter: nextFilter, sortCol: nextSortCol, sortAsc: nextSortAsc });
+    requestTableData(activeTable, {
+      offset,
+      filter: nextFilter,
+      filterCol: nextFilterCol,
+      sortCol: nextSortCol,
+      sortAsc: nextSortAsc,
+    });
   };
+
+  const filteredSidebarTables = useMemo(() => {
+    const all = overview?.tables ?? [];
+    if (!sidebarFilter.trim()) return all;
+    return all.filter((item) => matchesSmartText(item.name, sidebarFilter).matched);
+  }, [overview?.tables, sidebarFilter]);
 
   const toggleSort = (colName: string) => {
     const nextAsc = sortCol === colName ? !sortAsc : true;
@@ -589,8 +614,15 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
           )}
         </div>
 
+        <SearchBar
+          compact
+          query={sidebarFilter}
+          onQueryChange={setSidebarFilter}
+          placeholder={t('search.sidebarFilterPlaceholder')}
+        />
+
         <div className="ufv-db-object-list">
-          {(overview?.tables ?? []).map((tItem) => (
+          {filteredSidebarTables.map((tItem) => (
             <button
               key={tItem.name}
               className={`ufv-db-obj-btn ${activeTable === tItem.name ? 'ufv-db-obj-active' : ''}`}
@@ -600,7 +632,9 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                 <span className={`ufv-kind-tag ${tItem.type === 'view' ? 'ufv-kind-view' : 'ufv-kind-table'}`}>
                   {tItem.type === 'view' ? 'V' : 'T'}
                 </span>
-                <span className="ufv-db-obj-name">{tItem.name}</span>
+                <span className="ufv-db-obj-name">
+                  <HighlightText text={tItem.name} query={sidebarFilter} />
+                </span>
               </span>
               <span className="ufv-meta-muted">{tItem.rowCount >= 0 ? tItem.rowCount : '?'}</span>
             </button>
@@ -928,18 +962,44 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
         {activeTab === 'browse' && browseData && (
           <div className="ufv-db-browse">
             <div className="ufv-sheet-bar">
-              <input
-                className="ufv-input ufv-search-input"
-                placeholder={t('sqlite.filterPlaceholder')}
-                value={browseFilter}
-                onChange={(e) => setBrowseFilter(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') runBrowseRefresh(0, browseFilter);
+              <SearchBar
+                bindCtrlF
+                query={browseFilter}
+                onQueryChange={(val) => {
+                  setBrowseFilter(val);
+                  if (!val.trim()) runBrowseRefresh(0, '', sortCol, sortAsc, browseFilterCol);
                 }}
+                onNext={() => runBrowseRefresh(0, browseFilter, sortCol, sortAsc, browseFilterCol)}
+                placeholder={t('sqlite.filterPlaceholder')}
+                leading={
+                  <select
+                    className="ufv-select ufv-filter-col-select"
+                    value={browseFilterCol}
+                    onChange={(e) => {
+                      const nextCol = e.target.value;
+                      setBrowseFilterCol(nextCol);
+                      if (browseFilter.trim()) {
+                        runBrowseRefresh(0, browseFilter, sortCol, sortAsc, nextCol);
+                      }
+                    }}
+                  >
+                    <option value="">{t('search.allCols')}</option>
+                    {visibleColumns.map((col) => (
+                      <option key={col.name} value={col.name}>
+                        {col.name}
+                      </option>
+                    ))}
+                  </select>
+                }
+                trailing={
+                  <button
+                    className="ufv-btn"
+                    onClick={() => runBrowseRefresh(0, browseFilter, sortCol, sortAsc, browseFilterCol)}
+                  >
+                    {t('common.filter')}
+                  </button>
+                }
               />
-              <button className="ufv-btn" onClick={() => runBrowseRefresh(0, browseFilter)}>
-                {t('common.filter')}
-              </button>
               {currentWritableOps.canInsert && (
                 <button className="ufv-btn ufv-btn-primary" onClick={openInsertDialog}>
                   {t('sqlite.addRowBtn')}
@@ -1062,6 +1122,8 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                               </div>
                             ) : rawVal === null || rawVal === undefined ? (
                               <span className="ufv-null-badge">NULL</span>
+                            ) : browseFilter.trim() && (!browseFilterCol || browseFilterCol === col.name) ? (
+                              <HighlightText text={formatCellValue(rawVal)} query={browseFilter} />
                             ) : (
                               formatCellValue(rawVal)
                             )}

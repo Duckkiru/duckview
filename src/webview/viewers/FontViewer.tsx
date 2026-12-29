@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FontPayload } from '../../core/protocol';
+import { foldVietnameseAccents } from '../../core/textSearch';
+import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
 
 interface Props {
@@ -16,6 +18,7 @@ export default function FontViewer({ payload }: Props) {
   );
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [glyphQuery, setGlyphQuery] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -45,6 +48,17 @@ export default function FontViewer({ payload }: Props) {
 
   const metaEntries = Object.entries(payload.meta);
 
+  const filteredGlyphs = useMemo(() => {
+    const q = glyphQuery.trim();
+    if (!q) return payload.glyphs;
+    const folded = foldVietnameseAccents(q);
+    const upper = q.toUpperCase();
+    return payload.glyphs.filter((ch) => {
+      const hex = `U+${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}`;
+      return ch === q || foldVietnameseAccents(ch).includes(folded) || hex.includes(upper);
+    });
+  }, [payload.glyphs, glyphQuery]);
+
   return (
     <div className="ufv-split-right">
       <main className="ufv-preview-pane">
@@ -72,9 +86,18 @@ export default function FontViewer({ payload }: Props) {
 
         {payload.glyphs.length > 0 && (
           <div className="ufv-glyph-section">
-            <h4>{t('font.glyphHeading', { count: payload.glyphs.length })}</h4>
+            <div className="ufv-db-section-head">
+              <h4>{t('font.glyphHeading', { count: filteredGlyphs.length })}</h4>
+              <SearchBar
+                bindCtrlF
+                query={glyphQuery}
+                onQueryChange={setGlyphQuery}
+                placeholder={t('search.fontGlyphPlaceholder')}
+                matchCount={glyphQuery.trim() ? filteredGlyphs.length : undefined}
+              />
+            </div>
             <div className={`ufv-glyph-grid ${loaded ? 'ufv-font-loaded' : ''}`}>
-              {payload.glyphs.map((ch, idx) => (
+              {filteredGlyphs.map((ch, idx) => (
                 <div key={idx} className="ufv-glyph-cell" title={`U+${ch.codePointAt(0)?.toString(16).toUpperCase()}`}>
                   {ch}
                 </div>
