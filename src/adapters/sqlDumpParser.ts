@@ -810,38 +810,65 @@ function parseIdentList(
 }
 
 function decodeQuotedString(raw: string, allowBackslashEscapes: boolean): string {
-  let out = '';
-  let i = 1; // skip opening quote
-  while (i < raw.length) {
+  // Fast slice-based decoder: avoids O(n) char-by-char string allocations on large SQL INSERT dumps
+  const chunks: string[] = [];
+  let totalLen = 0;
+  let segStart = 1; // skip opening quote
+  let i = 1;
+  const len = raw.length;
+
+  const flush = (end: number) => {
+    if (end > segStart && totalLen <= MAX_CELL_CHARS) {
+      const slice = raw.slice(segStart, end);
+      chunks.push(slice);
+      totalLen += slice.length;
+    }
+  };
+
+  while (i < len) {
     const ch = raw[i];
-    if (allowBackslashEscapes && ch === '\\' && i + 1 < raw.length) {
+    if (allowBackslashEscapes && ch === '\\' && i + 1 < len) {
+      flush(i);
       const next = raw[i + 1];
+      let mapped: string;
       switch (next) {
-        case 'n': out += '\n'; break;
-        case 'r': out += '\r'; break;
-        case 't': out += '\t'; break;
-        case 'b': out += '\b'; break;
-        case '0': out += '\0'; break;
-        case 'Z': out += '\x1a'; break;
-        case '\'': out += '\''; break;
-        case '"': out += '"'; break;
-        case '\\': out += '\\'; break;
-        default: out += next; break;
+        case 'n': mapped = '\n'; break;
+        case 'r': mapped = '\r'; break;
+        case 't': mapped = '\t'; break;
+        case 'b': mapped = '\b'; break;
+        case '0': mapped = '\0'; break;
+        case 'Z': mapped = '\x1a'; break;
+        case '\'': mapped = '\''; break;
+        case '"': mapped = '"'; break;
+        case '\\': mapped = '\\'; break;
+        default: mapped = next; break;
+      }
+      if (totalLen <= MAX_CELL_CHARS) {
+        chunks.push(mapped);
+        totalLen += mapped.length;
       }
       i += 2;
+      segStart = i;
       continue;
     }
     if (ch === '\'') {
-      if (i + 1 < raw.length && raw[i + 1] === '\'') {
-        out += '\'';
+      flush(i);
+      if (i + 1 < len && raw[i + 1] === '\'') {
+        if (totalLen <= MAX_CELL_CHARS) {
+          chunks.push('\'');
+          totalLen += 1;
+        }
         i += 2;
+        segStart = i;
         continue;
       }
+      segStart = i;
       break;
     }
-    out += ch;
     i++;
   }
+
+  const out = chunks.length === 1 ? chunks[0] : chunks.join('');
   if (out.length > MAX_CELL_CHARS) {
     return out.slice(0, MAX_CELL_CHARS) + '…';
   }

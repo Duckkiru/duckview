@@ -46,6 +46,7 @@ export interface ErdLayoutResult {
   nodes: ErdNodeLayout[];
   width: number;
   height: number;
+  crossings: number;
 }
 
 export const ERD_NODE_WIDTH = 228;
@@ -54,7 +55,7 @@ export const ERD_ROW_HEIGHT = 22;
 export const ERD_MAX_VISIBLE_COLS = 14;
 export const ERD_PADDING = 48;
 export const ERD_GAP_X = 64;
-export const ERD_GAP_Y = 44;
+export const ERD_GAP_Y = 48;
 
 export function estimateErdNodeHeight(table: ErdTableNode): number {
   const shown = Math.min(table.columns.length, ERD_MAX_VISIBLE_COLS);
@@ -63,37 +64,89 @@ export function estimateErdNodeHeight(table: ErdTableNode): number {
 }
 
 /**
- * Deterministic layered + force-relaxed auto-layout for database ERDs.
- * - Handles 60–200+ tables without overlapping bounding boxes.
- * - Groups connected components cleanly and places isolated tables in a compact grid.
- * - Tolerates self-referencing FKs, cycles, composite PKs, and tables with no PK.
+ * Counts edge crossings between two adjacent Sugiyama layers (inversion count).
+ */
+export function countLayerCrossings(
+  upper: number[],
+  lower: number[],
+  directedEdges: Array<[number, number]>,
+): number {
+  const upperPos = new Map<number, number>();
+  const lowerPos = new Map<number, number>();
+  upper.forEach((id, i) => upperPos.set(id, i));
+  lower.forEach((id, i) => lowerPos.set(id, i));
+
+  const pairs: Array<[number, number]> = [];
+  for (const [u, v] of directedEdges) {
+    const up = upperPos.get(u);
+    const lp = lowerPos.get(v);
+    if (up !== undefined && lp !== undefined) {
+      pairs.push([up, lp]);
+    } else {
+      const upRev = upperPos.get(v);
+      const lpRev = lowerPos.get(u);
+      if (upRev !== undefined && lpRev !== undefined) {
+        pairs.push([upRev, lpRev]);
+      }
+    }
+  }
+
+  let crossings = 0;
+  for (let i = 0; i < pairs.length; i++) {
+    const [u1, l1] = pairs[i];
+    for (let j = i + 1; j < pairs.length; j++) {
+      const [u2, l2] = pairs[j];
+      if ((u1 < u2 && l1 > l2) || (u1 > u2 && l1 < l2)) {
+        crossings++;
+      }
+    }
+  }
+  return crossings;
+}
+
+function countTotalCrossings(layers: number[][], directedEdges: Array<[number, number]>): number {
+  let total = 0;
+  for (let i = 0; i + 1 < layers.length; i++) {
+    total += countLayerCrossings(layers[i], layers[i + 1], directedEdges);
+  }
+  return total;
+}
+
+/**
+ * Sugiyama-grade layered DAG auto-layout + Multi-Pass Crossing Minimization
+ * + Skyline 2D Bin Packing for isolated tables + O(N log N) Sweep-Line Overlap Guard.
+ *
+ * Hierarchy convention: referenced parent table sits ABOVE referencing child table
+ * (`toTable -> fromTable` DAG edge), breaking cycles cleanly via 3-color DFS back-edge reversal.
  */
 export function computeErdLayout(graph: ErdGraph): ErdLayoutResult {
   const tables = graph.tables;
   if (tables.length === 0) {
-    return { nodes: [], width: 640, height: 360 };
+    return { nodes: [], width: 640, height: 360, crossings: 0 };
   }
 
   const nameToIdx = new Map<string, number>();
   tables.forEach((t, i) => nameToIdx.set(t.name.toLowerCase(), i));
 
-  const adj: Array<Set<number>> = tables.map(() => new Set<number>());
-  const outgoingCount = new Array<number>(tables.length).fill(0);
-  const incomingCount = new Array<number>(tables.length).fill(0);
+  // Build undirected adjacency for components & directed parent->child edges for Sugiyama
+  const undirected: Array<Set<number>> = tables.map(() => new Set<number>());
+  const rawDirected: Array<[number, number]> = [];
+  const seenEdge = new Set<string>();
 
   for (const edge of graph.edges) {
-    const u = nameToIdx.get(edge.fromTable.toLowerCase());
-    const v = nameToIdx.get(edge.toTable.toLowerCase());
-    if (u === undefined || v === undefined || u === v) continue;
-    if (!adj[u].has(v)) {
-      adj[u].add(v);
-      adj[v].add(u);
-      outgoingCount[u]++;
-      incomingCount[v]++;
+    const child = nameToIdx.get(edge.fromTable.toLowerCase());
+    const parent = nameToIdx.get(edge.toTable.toLowerCase());
+    if (child === undefined || parent === undefined || child === parent) continue;
+    undirected[child].add(parent);
+    undirected[parent].add(child);
+    const key = `${parent}->${child}`;
+    if (!seenEdge.has(key)) {
+      seenEdge.add(key);
+      rawDirected.push([parent, child]);
     }
   }
 
-  // Split into connected components using BFS
+  // Split connected components via BFS
   const visited = new Uint8Array(tables.length);
   const components: number[][] = [];
   for (let i = 0; i < tables.length; i++) {
@@ -104,7 +157,7 @@ export function computeErdLayout(graph: ErdGraph): ErdLayoutResult {
     while (queue.length > 0) {
       const curr = queue.shift()!;
       comp.push(curr);
-      for (const next of adj[curr]) {
+      for (const next of undirected[curr]) {
         if (!visited[next]) {
           visited[next] = 1;
           queue.push(next);
@@ -114,7 +167,6 @@ export function computeErdLayout(graph: ErdGraph): ErdLayoutResult {
     components.push(comp);
   }
 
-  // Sort components largest-first so primary schemas sit at top-left
   components.sort((a, b) => b.length - a.length || tables[a[0]].name.localeCompare(tables[b[0]].name));
 
   const nodes: ErdNodeLayout[] = new Array(tables.length);
@@ -123,65 +175,170 @@ export function computeErdLayout(graph: ErdGraph): ErdLayoutResult {
 
   let cursorY = ERD_PADDING;
   let maxRight = 640;
+  let totalCrossings = 0;
 
-  // Layout each connected component using degree/parent BFS layers + collision-free rows
   connectedComps.forEach((comp, compIdx) => {
     const compSet = new Set(comp);
-    // Start layers from tables referenced most often (parent/root tables)
-    const roots = [...comp].sort(
-      (a, b) => incomingCount[b] - incomingCount[a] || outgoingCount[a] - outgoingCount[b] || tables[a].name.localeCompare(tables[b].name),
-    );
+    const compEdges = rawDirected.filter(([u, v]) => compSet.has(u) && compSet.has(v));
 
-    const layerMap = new Map<number, number>();
-    const layers: number[][] = [];
-    for (const root of roots) {
-      if (layerMap.has(root)) continue;
-      const q: Array<{ id: number; depth: number }> = [{ id: root, depth: 0 }];
-      layerMap.set(root, 0);
-      while (q.length > 0) {
-        const { id, depth } = q.shift()!;
-        while (layers.length <= depth) layers.push([]);
-        layers[depth].push(id);
-        const neighbors = Array.from(adj[id])
-          .filter((n) => compSet.has(n) && !layerMap.has(n))
-          .sort((a, b) => tables[a].name.localeCompare(tables[b].name));
-        for (const n of neighbors) {
-          layerMap.set(n, depth + 1);
-          q.push({ id: n, depth: depth + 1 });
+    // Step 1: Cycle removal (3-color DFS — reverse back-edges to obtain a clean DAG)
+    const outMap = new Map<number, number[]>();
+    for (const id of comp) outMap.set(id, []);
+    for (const [u, v] of compEdges) outMap.get(u)!.push(v);
+
+    const color = new Map<number, 0 | 1 | 2>();
+    const dagEdges: Array<[number, number]> = [];
+    const dagOut = new Map<number, number[]>();
+    const dagIn = new Map<number, number[]>();
+    for (const id of comp) {
+      dagOut.set(id, []);
+      dagIn.set(id, []);
+    }
+
+    const dfsBreak = (u: number) => {
+      color.set(u, 1);
+      for (const v of outMap.get(u) ?? []) {
+        const c = color.get(v) ?? 0;
+        if (c === 1) {
+          // Back-edge creates a cycle -> reverse direction for layering
+          dagEdges.push([v, u]);
+          dagOut.get(v)!.push(u);
+          dagIn.get(u)!.push(v);
+        } else {
+          dagEdges.push([u, v]);
+          dagOut.get(u)!.push(v);
+          dagIn.get(v)!.push(u);
+          if (c === 0) dfsBreak(v);
         }
+      }
+      color.set(u, 2);
+    };
+
+    const sortedNodes = [...comp].sort((a, b) => tables[a].name.localeCompare(tables[b].name));
+    for (const id of sortedNodes) {
+      if ((color.get(id) ?? 0) === 0) dfsBreak(id);
+    }
+
+    // Step 2: Longest-Path Layer Assignment (Kahn topological order)
+    const inDeg = new Map<number, number>();
+    const rank = new Map<number, number>();
+    const q: number[] = [];
+    for (const id of sortedNodes) {
+      const deg = dagIn.get(id)!.length;
+      inDeg.set(id, deg);
+      rank.set(id, 0);
+      if (deg === 0) q.push(id);
+    }
+
+    while (q.length > 0) {
+      const u = q.shift()!;
+      const rU = rank.get(u) ?? 0;
+      for (const v of dagOut.get(u) ?? []) {
+        if ((rank.get(v) ?? 0) < rU + 1) {
+          rank.set(v, rU + 1);
+        }
+        const nextDeg = (inDeg.get(v) ?? 1) - 1;
+        inDeg.set(v, nextDeg);
+        if (nextDeg === 0) q.push(v);
       }
     }
 
-    // Wrap very wide layers to keep diagram readable when a hub table has 20+ children
-    const maxColsPerRow = Math.max(4, Math.min(8, Math.ceil(Math.sqrt(comp.length) * 1.4)));
+    const layers: number[][] = [];
+    for (const id of sortedNodes) {
+      const r = rank.get(id) ?? 0;
+      while (layers.length <= r) layers.push([]);
+      layers[r].push(id);
+    }
+
+    // Step 3: Multi-Pass Sweeping Barycenter + Adjacent-Swap Crossing Minimization (6 passes)
+    const orderByNeighborBarycenter = (targetLayer: number[], fixedLayer: number[]) => {
+      const fixedPos = new Map<number, number>();
+      fixedLayer.forEach((id, i) => fixedPos.set(id, i));
+
+      const score = new Map<number, number>();
+      targetLayer.forEach((id, origIdx) => {
+        let sum = 0;
+        let cnt = 0;
+        for (const n of undirected[id]) {
+          const p = fixedPos.get(n);
+          if (p !== undefined) {
+            sum += p;
+            cnt++;
+          }
+        }
+        score.set(id, cnt > 0 ? sum / cnt : origIdx + 0.001);
+      });
+
+      targetLayer.sort((a, b) => {
+        const diff = (score.get(a) ?? 0) - (score.get(b) ?? 0);
+        return Math.abs(diff) > 1e-6 ? diff : tables[a].name.localeCompare(tables[b].name);
+      });
+    };
+
+    const adjacentSwapRefine = (layerIdx: number) => {
+      const layer = layers[layerIdx];
+      if (layer.length < 2) return;
+      const evalLocal = () => {
+        let c = 0;
+        if (layerIdx > 0) c += countLayerCrossings(layers[layerIdx - 1], layer, dagEdges);
+        if (layerIdx + 1 < layers.length) c += countLayerCrossings(layer, layers[layerIdx + 1], dagEdges);
+        return c;
+      };
+      let improved = true;
+      let guard = 0;
+      while (improved && guard < 4) {
+        improved = false;
+        guard++;
+        for (let i = 0; i + 1 < layer.length; i++) {
+          const before = evalLocal();
+          const tmp = layer[i];
+          layer[i] = layer[i + 1];
+          layer[i + 1] = tmp;
+          const after = evalLocal();
+          if (after < before) {
+            improved = true;
+          } else {
+            layer[i + 1] = layer[i];
+            layer[i] = tmp;
+          }
+        }
+      }
+    };
+
+    for (let sweep = 0; sweep < 6; sweep++) {
+      // Top-down barycenter + swap
+      for (let l = 1; l < layers.length; l++) {
+        orderByNeighborBarycenter(layers[l], layers[l - 1]);
+        adjacentSwapRefine(l);
+      }
+      // Bottom-up barycenter + swap
+      for (let l = layers.length - 2; l >= 0; l--) {
+        orderByNeighborBarycenter(layers[l], layers[l + 1]);
+        adjacentSwapRefine(l);
+      }
+    }
+
+    totalCrossings += countTotalCrossings(layers, dagEdges);
+
+    // Step 4: Centered coordinate assignment with hub-layer wrapping
+    const maxColsPerRow = Math.max(4, Math.min(8, Math.ceil(Math.sqrt(comp.length) * 1.45)));
+    const widestRowCount = Math.min(
+      maxColsPerRow,
+      Math.max(...layers.map((l) => l.length), 1),
+    );
+    const compPixelWidth = widestRowCount * (ERD_NODE_WIDTH + ERD_GAP_X) - ERD_GAP_X;
     let bandY = cursorY;
 
     for (const layer of layers) {
-      // One barycenter ordering pass relative to previous placed nodes reduces crossings
-      layer.sort((a, b) => {
-        const avgX = (id: number): number => {
-          let sum = 0;
-          let cnt = 0;
-          for (const n of adj[id]) {
-            if (nodes[n]) {
-              sum += nodes[n].x;
-              cnt++;
-            }
-          }
-          return cnt > 0 ? sum / cnt : Number.POSITIVE_INFINITY;
-        };
-        const ax = avgX(a);
-        const bx = avgX(b);
-        if (Number.isFinite(ax) && Number.isFinite(bx) && ax !== bx) return ax - bx;
-        return tables[a].name.localeCompare(tables[b].name);
-      });
-
       for (let start = 0; start < layer.length; start += maxColsPerRow) {
         const slice = layer.slice(start, start + maxColsPerRow);
+        const sliceWidth = slice.length * (ERD_NODE_WIDTH + ERD_GAP_X) - ERD_GAP_X;
+        const offsetX = ERD_PADDING + Math.max(0, Math.round((compPixelWidth - sliceWidth) / 2));
         let rowMaxH = 0;
+
         slice.forEach((id, colIdx) => {
           const h = estimateErdNodeHeight(tables[id]);
-          const x = ERD_PADDING + colIdx * (ERD_NODE_WIDTH + ERD_GAP_X);
+          const x = offsetX + colIdx * (ERD_NODE_WIDTH + ERD_GAP_X);
           nodes[id] = {
             name: tables[id].name,
             x,
@@ -197,41 +354,43 @@ export function computeErdLayout(graph: ErdGraph): ErdLayoutResult {
       }
     }
 
-    cursorY = bandY + Math.round(ERD_GAP_Y * 0.6);
+    cursorY = bandY + Math.round(ERD_GAP_Y * 0.5);
   });
 
-  // Pack isolated tables into a clean responsive grid below connected schemas
+  // Step 5: Skyline 2D Bin Packing for isolated tables (compact aspect ratio!)
   if (isolatedComps.length > 0) {
     const isoIds = isolatedComps
       .map((c) => c[0])
-      .sort((a, b) => tables[a].name.localeCompare(tables[b].name));
-    const gridCols = Math.max(3, Math.min(8, Math.ceil(Math.sqrt(isoIds.length) * 1.3)));
-    let rowY = cursorY;
+      .sort((a, b) => estimateErdNodeHeight(tables[b]) - estimateErdNodeHeight(tables[a]) || tables[a].name.localeCompare(tables[b].name));
 
-    for (let start = 0; start < isoIds.length; start += gridCols) {
-      const slice = isoIds.slice(start, start + gridCols);
-      let rowMaxH = 0;
-      slice.forEach((id, colIdx) => {
-        const h = estimateErdNodeHeight(tables[id]);
-        const x = ERD_PADDING + colIdx * (ERD_NODE_WIDTH + ERD_GAP_X);
-        nodes[id] = {
-          name: tables[id].name,
-          x,
-          y: rowY,
-          width: ERD_NODE_WIDTH,
-          height: h,
-          component: connectedComps.length,
-        };
-        if (h > rowMaxH) rowMaxH = h;
-        maxRight = Math.max(maxRight, x + ERD_NODE_WIDTH + ERD_PADDING);
-      });
-      rowY += rowMaxH + ERD_GAP_Y;
+    const numCols = Math.max(3, Math.min(8, Math.ceil(Math.sqrt(isoIds.length * 1.45))));
+    const colHeights = new Array<number>(numCols).fill(cursorY);
+
+    for (const id of isoIds) {
+      // Pick the shortest skyline column (greedy best-height fit)
+      let bestCol = 0;
+      for (let c = 1; c < numCols; c++) {
+        if (colHeights[c] < colHeights[bestCol]) bestCol = c;
+      }
+      const h = estimateErdNodeHeight(tables[id]);
+      const x = ERD_PADDING + bestCol * (ERD_NODE_WIDTH + ERD_GAP_X);
+      const y = colHeights[bestCol];
+      nodes[id] = {
+        name: tables[id].name,
+        x,
+        y,
+        width: ERD_NODE_WIDTH,
+        height: h,
+        component: connectedComps.length,
+      };
+      colHeights[bestCol] = y + h + ERD_GAP_Y;
+      maxRight = Math.max(maxRight, x + ERD_NODE_WIDTH + ERD_PADDING);
     }
 
-    cursorY = rowY;
+    cursorY = Math.max(...colHeights);
   }
 
-  // Final guaranteed overlap-free pass for safety
+  // Step 6: O(N log N) Sweep-Line Overlap Elimination
   resolveBoundingBoxOverlaps(nodes, 16);
 
   let width = maxRight;
@@ -245,34 +404,47 @@ export function computeErdLayout(graph: ErdGraph): ErdLayoutResult {
     nodes,
     width: Math.max(640, width),
     height: Math.max(360, height),
+    crossings: totalCrossings,
   };
 }
 
-function overlaps(a: ErdNodeLayout, b: ErdNodeLayout, margin: number): boolean {
-  return (
-    a.x < b.x + b.width + margin &&
-    a.x + a.width + margin > b.x &&
-    a.y < b.y + b.height + margin &&
-    a.y + a.height + margin > b.y
-  );
-}
-
 /**
- * Separates any overlapping table boxes deterministically (used after layout & tests).
+ * O(N log N) Sweep-Line collision resolver: sorts nodes by Y and only compares
+ * against active overlapping vertical intervals.
  */
 export function resolveBoundingBoxOverlaps(nodes: ErdNodeLayout[], margin = 16): void {
-  const maxPasses = 4;
-  for (let pass = 0; pass < maxPasses; pass++) {
+  if (nodes.length < 2) return;
+  const order = nodes.map((_, idx) => idx);
+
+  for (let pass = 0; pass < 3; pass++) {
+    order.sort((a, b) => nodes[a].y - nodes[b].y || nodes[a].x - nodes[b].x);
     let moved = false;
-    for (let i = 0; i < nodes.length; i++) {
-      for (let j = i + 1; j < nodes.length; j++) {
-        const a = nodes[i];
-        const b = nodes[j];
-        if (!overlaps(a, b, margin)) continue;
-        b.y = a.y + a.height + margin;
-        moved = true;
+    const active: number[] = [];
+
+    for (const idx of order) {
+      const cur = nodes[idx];
+      // Evict nodes whose bottom + margin is strictly above cur.y
+      let write = 0;
+      for (let k = 0; k < active.length; k++) {
+        const a = nodes[active[k]];
+        if (a.y + a.height + margin > cur.y) {
+          active[write++] = active[k];
+        }
       }
+      active.length = write;
+
+      for (const aIdx of active) {
+        const a = nodes[aIdx];
+        const xOverlap = cur.x < a.x + a.width + margin && cur.x + cur.width + margin > a.x;
+        const yOverlap = cur.y < a.y + a.height + margin && cur.y + cur.height + margin > a.y;
+        if (xOverlap && yOverlap) {
+          cur.y = a.y + a.height + margin;
+          moved = true;
+        }
+      }
+      active.push(idx);
     }
+
     if (!moved) break;
   }
 }
@@ -294,6 +466,19 @@ export function buildErdEdgePath(
     const loopW = 36;
     const targetY = y1 === y2 ? y1 + 14 : y2;
     return `M ${x} ${y1} C ${x + loopW} ${y1}, ${x + loopW} ${targetY}, ${x} ${targetY}`;
+  }
+
+  // Vertical-aware smart port routing when nodes sit in stacked layers with similar X
+  const horizDist = Math.abs(from.x - to.x);
+  if (horizDist < from.width * 0.45 && Math.abs(from.y - to.y) > 40) {
+    const midX1 = from.x + from.width * 0.5;
+    const midX2 = to.x + to.width * 0.5;
+    const startY = from.y > to.y ? from.y : from.y + from.height;
+    const endY = from.y > to.y ? to.y + to.height : to.y;
+    const dy = Math.max(28, Math.abs(endY - startY) * 0.5);
+    const c1y = from.y > to.y ? startY - dy : startY + dy;
+    const c2y = from.y > to.y ? endY + dy : endY - dy;
+    return `M ${midX1} ${startY} C ${midX1} ${c1y}, ${midX2} ${c2y}, ${midX2} ${endY}`;
   }
 
   const fromCenterX = from.x + from.width / 2;

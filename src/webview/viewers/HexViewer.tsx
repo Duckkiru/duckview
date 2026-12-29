@@ -28,6 +28,13 @@ export default function HexViewer({ payload, canEdit }: Props) {
   const [editMode, setEditMode] = useState(false);
   const [hexByteInput, setHexByteInput] = useState('');
   const [patchedBytes, setPatchedBytes] = useState<Map<number, number>>(new Map());
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchMode, setSearchMode] = useState<'text' | 'hex'>('text');
+  const [searchMatches, setSearchMatches] = useState<number[]>([]);
+  const [matchIdx, setMatchIdx] = useState(0);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [pendingSelectOffset, setPendingSelectOffset] = useState<number | null>(null);
 
   useEffect(() => {
     setChunk(payload.initialChunk);
@@ -39,12 +46,39 @@ export default function HexViewer({ payload, canEdit }: Props) {
     return onHostMessage((msg) => {
       if (msg.type === 'hexChunk') {
         setChunk(msg.chunk);
-        setSelectedLocalIdx(0);
+        setSelectedLocalIdx((prev) => {
+          if (pendingSelectOffset !== null && pendingSelectOffset >= msg.chunk.offset) {
+            return Math.max(0, pendingSelectOffset - msg.chunk.offset);
+          }
+          return prev === 0 ? 0 : 0;
+        });
+        setPendingSelectOffset(null);
+      } else if (msg.type === 'hexSearchResult') {
+        setSearching(false);
+        if (msg.error) {
+          setSearchError(msg.error);
+          setSearchMatches([]);
+        } else {
+          setSearchError(null);
+          setSearchMatches(msg.matches);
+          setMatchIdx(0);
+          if (msg.matches.length > 0) {
+            const first = msg.matches[0];
+            setPendingSelectOffset(first);
+            const aligned = Math.floor(first / 16) * 16;
+            getVsCodeApi().postMessage({
+              type: 'requestHexChunk',
+              requestId: `hex-match-${first}-${Date.now()}`,
+              offset: aligned,
+              length: CHUNK_LEN,
+            });
+          }
+        }
       } else if (msg.type === 'saved') {
         setPatchedBytes(new Map());
       }
     });
-  }, []);
+  }, [pendingSelectOffset]);
 
   const bytes = useMemo(() => {
     const raw = base64ToBytes(chunk.bytesBase64);
@@ -71,6 +105,30 @@ export default function HexViewer({ payload, canEdit }: Props) {
       offset: clamped,
       length: CHUNK_LEN,
     });
+  };
+
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchQuery.trim() || searching) return;
+    setSearching(true);
+    setSearchError(null);
+    getVsCodeApi().postMessage({
+      type: 'requestHexSearch',
+      requestId: `hex-find-${Date.now()}`,
+      query: searchQuery.trim(),
+      mode: searchMode,
+      caseInsensitive: searchMode === 'text',
+      startOffset: 0,
+    });
+  };
+
+  const jumpToMatch = (nextIdx: number) => {
+    if (searchMatches.length === 0) return;
+    const wrapped = (nextIdx + searchMatches.length) % searchMatches.length;
+    setMatchIdx(wrapped);
+    const off = searchMatches[wrapped];
+    setPendingSelectOffset(off);
+    requestOffset(off);
   };
 
   const handleJump = (e: React.FormEvent) => {
@@ -173,6 +231,44 @@ export default function HexViewer({ payload, canEdit }: Props) {
           Offset 0x{chunk.offset.toString(16).toUpperCase()} / {payload.totalSize.toLocaleString()} B
         </span>
       </div>
+
+      {tab === 'hex' && (
+        <div className="ufv-sheet-bar">
+          <form className="ufv-pw-form" onSubmit={handleSearch}>
+            <select
+              className="ufv-select"
+              value={searchMode}
+              onChange={(e) => setSearchMode(e.target.value as 'text' | 'hex')}
+            >
+              <option value="text">Text</option>
+              <option value="hex">Hex</option>
+            </select>
+            <input
+              className="ufv-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={searchMode === 'hex' ? 'Tìm byte (vd: 50 4B 03 04)…' : 'Tìm chuỗi trong file nhiều GB…'}
+            />
+            <button className="ufv-btn ufv-btn-primary" type="submit" disabled={searching}>
+              {searching ? 'Đang quét…' : 'Tìm'}
+            </button>
+          </form>
+          {searchMatches.length > 0 && (
+            <>
+              <span className="ufv-meta-muted">
+                {matchIdx + 1} / {searchMatches.length} khớp (0x{searchMatches[matchIdx].toString(16).toUpperCase()})
+              </span>
+              <button className="ufv-btn ufv-btn-ghost" onClick={() => jumpToMatch(matchIdx - 1)}>
+                ‹
+              </button>
+              <button className="ufv-btn ufv-btn-ghost" onClick={() => jumpToMatch(matchIdx + 1)}>
+                ›
+              </button>
+            </>
+          )}
+          {searchError && <span className="ufv-field-error">{searchError}</span>}
+        </div>
+      )}
 
       {tab === 'strings' ? (
         <pre className="ufv-code-pre">

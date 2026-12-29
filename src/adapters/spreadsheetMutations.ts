@@ -1,9 +1,15 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import { evaluateFormula, recalculateWorkbookFormulas } from '../core/formulaEngine';
+import {
+  evaluateFormula,
+  invalidateFormulaGraph,
+  recalculateDirtyCells,
+  recalculateWorkbookFormulas,
+} from '../core/formulaEngine';
 import type { SpreadsheetCell, SpreadsheetMutation } from '../core/protocol';
 import { truncateCellText } from '../core/spreadsheetGuard';
+import { invalidateSheetSearchIndex, sortSheetRowsSchwartzian } from '../core/spreadsheetSearch';
 import type { ParsedSheetData, ParsedWorkbook } from './spreadsheetAdapter';
 
 function emptyCell(): SpreadsheetCell {
@@ -78,12 +84,14 @@ export function applySpreadsheetMutation(
         row[mut.col] = makeEditedCell(val, undefined, maxDisplayChars);
       }
       sheet.colCount = Math.max(sheet.colCount, mut.col + 1);
-      recalculateWorkbookFormulas(workbook, maxDisplayChars);
+      invalidateSheetSearchIndex(sheet);
+      recalculateDirtyCells(workbook, [{ sheetIndex: mut.sheetIndex, row: mut.row, col: mut.col }], maxDisplayChars);
       break;
     }
 
     case 'recalculate': {
       recalculateWorkbookFormulas(workbook, maxDisplayChars);
+      invalidateSheetSearchIndex(sheet);
       break;
     }
 
@@ -91,12 +99,16 @@ export function applySpreadsheetMutation(
       const idx = Math.max(0, Math.min(sheet.rows.length, mut.atRow));
       const cols = Math.max(1, sheet.colCount);
       sheet.rows.splice(idx, 0, Array.from({ length: cols }, emptyCell));
+      invalidateSheetSearchIndex(sheet);
+      invalidateFormulaGraph(workbook);
       break;
     }
 
     case 'deleteRow': {
       if (mut.atRow >= 0 && mut.atRow < sheet.rows.length) {
         sheet.rows.splice(mut.atRow, 1);
+        invalidateSheetSearchIndex(sheet);
+        invalidateFormulaGraph(workbook);
       }
       break;
     }
@@ -108,6 +120,8 @@ export function applySpreadsheetMutation(
         row.splice(col, 0, emptyCell());
       }
       sheet.colCount = Math.max(sheet.colCount + 1, col + 1);
+      invalidateSheetSearchIndex(sheet);
+      invalidateFormulaGraph(workbook);
       break;
     }
 
@@ -117,18 +131,24 @@ export function applySpreadsheetMutation(
         if (mut.atCol < row.length) row.splice(mut.atCol, 1);
       }
       sheet.colCount = Math.max(1, sheet.colCount - 1);
+      invalidateSheetSearchIndex(sheet);
+      invalidateFormulaGraph(workbook);
       break;
     }
 
     case 'renameSheet': {
       const trimmed = mut.name.trim().slice(0, 31);
-      if (trimmed) sheet.name = trimmed;
+      if (trimmed) {
+        sheet.name = trimmed;
+        invalidateFormulaGraph(workbook);
+      }
       break;
     }
 
     case 'deleteSheet': {
       if (workbook.sheets.length > 1) {
         workbook.sheets.splice(mut.sheetIndex, 1);
+        invalidateFormulaGraph(workbook);
         return { activeSheetIndex: Math.min(mut.sheetIndex, workbook.sheets.length - 1) };
       }
       break;
@@ -136,36 +156,29 @@ export function applySpreadsheetMutation(
 
     case 'sortCol': {
       if (sheet.rows.length <= 1) break;
-      // Preserve row 0 as header row, sort data rows 1..N
-      const header = sheet.rows[0];
-      const data = sheet.rows.slice(1);
-      data.sort((a, b) => {
-        const av = a[mut.col]?.value ?? '';
-        const bv = b[mut.col]?.value ?? '';
-        const an = Number(av);
-        const bn = Number(bv);
-        let cmp: number;
-        if (av !== '' && bv !== '' && Number.isFinite(an) && Number.isFinite(bn)) {
-          cmp = an - bn;
-        } else {
-          cmp = av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' });
-        }
-        return mut.asc ? cmp : -cmp;
-      });
-      sheet.rows = [header, ...data];
+      sheet.rows = sortSheetRowsSchwartzian(sheet.rows, mut.col, mut.asc);
+      invalidateSheetSearchIndex(sheet);
+      invalidateFormulaGraph(workbook);
       break;
     }
 
     case 'replaceAll': {
       if (!mut.find) break;
-      for (const row of sheet.rows) {
+      const changed: Array<{ sheetIndex: number; row: number; col: number }> = [];
+      for (let r = 0; r < sheet.rows.length; r++) {
+        const row = sheet.rows[r];
         for (let c = 0; c < row.length; c++) {
           const cell = row[c];
           if (cell && cell.value.includes(mut.find)) {
             const nextVal = cell.value.split(mut.find).join(mut.replace);
             row[c] = makeEditedCell(nextVal, cell.formula, maxDisplayChars);
+            changed.push({ sheetIndex: mut.sheetIndex, row: r, col: c });
           }
         }
+      }
+      if (changed.length > 0) {
+        invalidateSheetSearchIndex(sheet);
+        recalculateDirtyCells(workbook, changed, maxDisplayChars);
       }
       break;
     }

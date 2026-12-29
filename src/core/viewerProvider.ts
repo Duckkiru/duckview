@@ -56,7 +56,9 @@ import {
   serializeWorkbookToXlsx,
 } from './serializers';
 import { buildSafeDbTableMarkdown } from './sqliteHelpers';
+import { parseHexPattern, searchHexStream } from './hexSearch';
 import { deleteHotExitBackup, readHotExitBackup, writeHotExitBackup } from './hotExitStore';
+import { searchSheetRows } from './spreadsheetSearch';
 import { SqliteQueryCancelledError, SqliteWorkerClient } from './sqliteWorkerClient';
 import { WorkerOomOrCrashError, WorkerPool } from './workerPool';
 import type { WorkerParseResponse, WorkerRequest } from '../workers/parseWorker';
@@ -917,19 +919,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       const q = filterQuery?.trim().toLowerCase() ?? '';
 
       if (q) {
-        const matchedIndices: number[] = [];
-        for (let r = 0; r < sheet.rows.length; r++) {
-          const row = sheet.rows[r];
-          if (
-            row?.some(
-              (c) =>
-                c.value.toLowerCase().includes(q) ||
-                (c.formula?.toLowerCase().includes(q) ?? false),
-            )
-          ) {
-            matchedIndices.push(r);
-          }
-        }
+        const matchedIndices = searchSheetRows(sheet, filterQuery ?? '');
         const start = Math.max(0, Math.min(matchedIndices.length, startRow));
         const pageIndices = matchedIndices.slice(start, start + count);
         post({
@@ -1060,6 +1050,39 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           if (!st) return;
           const chunk = await readHexChunk(chunkedReader, msg.offset, msg.length, st.size);
           post({ type: 'hexChunk', requestId: msg.requestId, chunk });
+          break;
+        }
+
+        case 'requestHexSearch': {
+          try {
+            const st = await chunkedReader.stat();
+            const pattern =
+              msg.mode === 'hex'
+                ? parseHexPattern(msg.query)
+                : new Uint8Array(Buffer.from(msg.query, 'utf8'));
+            const result = await searchHexStream(chunkedReader, st.size, pattern, {
+              startOffset: msg.startOffset ?? 0,
+              maxMatches: 100,
+              caseInsensitiveAscii: msg.mode === 'text' && Boolean(msg.caseInsensitive),
+              signal: session.abortController.signal,
+            });
+            post({
+              type: 'hexSearchResult',
+              requestId: msg.requestId,
+              matches: result.matches,
+              patternLength: result.patternLength,
+              capped: result.capped,
+            });
+          } catch (err) {
+            post({
+              type: 'hexSearchResult',
+              requestId: msg.requestId,
+              matches: [],
+              patternLength: 0,
+              capped: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
           break;
         }
 

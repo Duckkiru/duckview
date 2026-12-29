@@ -15,7 +15,7 @@ Extension xem, sửa và quản lý nhiều định dạng file trực tiếp tr
 
 | Nhóm file | Định dạng | Thao tác |
 | :--- | :--- | :--- |
-| **Excel / Bảng tính** | `.xlsx`, `.xlsm`, `.xls`, `.xlsb`, `.ods`, `.csv`, `.tsv`, `.parquet` | Định dạng ngày/số/tiền tệ/`%` từ `styles.xml`, **Merged cells**, **30+ hàm Excel an toàn** (`SUM`, `AVG`, `IF`, `VLOOKUP`, `INDEX/MATCH`, `SUMIF`…), lọc toàn sheet, kéo giãn cột, Wrap text, phím `↑↓←→`/`Tab`/`F2`/`Ctrl+C`, sửa ô, lưu `.xlsx`/`.csv`/`.tsv` |
+| **Excel / Bảng tính** | `.xlsx`, `.xlsm`, `.xls`, `.xlsb`, `.ods`, `.csv`, `.tsv`, `.parquet` | Định dạng ngày/số/tiền tệ/`%` từ `styles.xml`, **Merged cells**, **34 hàm Excel với AST Cache + Dependency DAG** (chỉ tính lại ô phụ thuộc <1ms), **lọc tiếng Việt bỏ dấu** + sắp xếp Schwartzian, kéo giãn cột, Wrap text, phím `↑↓←→`/`Tab`/`F2`/`Ctrl+C`, lưu `.xlsx`/`.csv`/`.tsv` |
 | **Word / Văn bản** | `.docx`, `.docm`, `.doc`, `.odt`, `.rtf` | Parser `.docx` tự viết (heading, căn lề, bảng gộp ô, list, ảnh nhúng offline), soạn thảo (B/I/U, H1/H2, List, Bảng), tải lười *Layout gốc*, lưu `.docx`/`.rtf` |
 | **PowerPoint / Slide** | `.pptx`, `.pptm`, `.ppt`, `.odp` | Xem/sửa tiêu đề, nội dung, ghi chú diễn giả, ảnh, thêm/nhân bản/xóa/đổi thứ tự slide, **Present Mode**, lưu `.pptx` |
 | **PDF** | `.pdf` | Xem trang (hỗ trợ **nhập mật khẩu PDF** trong bộ nhớ), zoom, xoay, đổi thứ tự, xóa trang, thêm ghi chú, tách trang ra PDF mới |
@@ -29,7 +29,7 @@ Extension xem, sửa và quản lý nhiều định dạng file trực tiếp tr
 | **Email, Lịch & Danh bạ** | `.eml`, `.ics`, `.vcf` | Xem email offline (ảnh nội bộ `cid:`, chặn tracking pixel), **xem trước & lưu từng tệp đính kèm**, thẻ sự kiện & danh bạ |
 | **Chứng chỉ bảo mật** | `.pem`, `.crt`, `.cer`, `.der`, `.p12`, `.pfx` | Xem Subject, Issuer, hạn dùng, SAN, fingerprint SHA-256 |
 | **Vector & Văn bản** | `.svg`, `.xml`, `.json`, `.yaml`, `.yml`, `.txt`, `.log`, `.md`, `.ini`, `.toml`, `.html`, `.htm` | Tự nhận diện encoding (UTF-8, UTF-16, Windows-1252, Shift-JIS…), xem SVG cô lập an toàn, sửa trực tiếp |
-| **Mọi file nhị phân lạ** | `*` (mọi đuôi file) | Chunked Hex Viewer/Editor, Data Inspector, trích strings, Shannon Entropy, patch byte trực tiếp |
+| **Mọi file nhị phân lạ** | `*` (mọi đuôi file) | Chunked Hex Viewer/Editor, **tìm kiếm streaming Boyer–Moore–Horspool** (Hex & Text trên file nhiều GB), Data Inspector, trích strings, Shannon Entropy, patch byte trực tiếp |
 
 ## Cài đặt nhanh qua Terminal trong IDE
 

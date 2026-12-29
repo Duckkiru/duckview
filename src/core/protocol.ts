@@ -669,6 +669,7 @@ export type HostToWebviewMessage =
   | { type: 'init'; metadata: FileMetadata; payload: ViewerPayload }
   | { type: 'status'; state: 'loading' | 'queued' | 'error' | 'blocked'; message: string; detail?: string; canOpenAsHex?: boolean }
   | { type: 'hexChunk'; requestId: string; chunk: HexChunkData }
+  | { type: 'hexSearchResult'; requestId: string; matches: number[]; patternLength: number; capped: boolean; error?: string }
   | { type: 'spreadsheetPage'; requestId: string; sheetIndex: number; startRow: number; rows: SpreadsheetCell[][]; rowIndices?: number[]; merges?: SpreadsheetMergeRange[]; totalRows: number; filteredRows?: number; sheets?: SpreadsheetSheetSummary[] }
   | { type: 'docxLayoutBytes'; base64?: string; error?: string }
   | { type: 'emailAttachmentPreview'; index: number; filename: string; contentType: 'text' | 'image' | 'binary'; content: string; truncated?: boolean }
@@ -695,6 +696,7 @@ export type WebviewToHostMessage =
   | { type: 'ready' }
   | { type: 'requestReload'; forceEncoding?: string; switchView?: ViewerKind }
   | { type: 'requestHexChunk'; requestId: string; offset: number; length: number }
+  | { type: 'requestHexSearch'; requestId: string; query: string; mode: 'hex' | 'text'; caseInsensitive?: boolean; startOffset?: number }
   | { type: 'requestSpreadsheetPage'; requestId: string; sheetIndex: number; startRow: number; rowCount: number; filterQuery?: string }
   | { type: 'mutateSpreadsheet'; mutation: SpreadsheetMutation; viewStartRow: number; pageSize: number }
   | { type: 'requestDocxLayout' }
