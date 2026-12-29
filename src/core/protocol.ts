@@ -83,15 +83,28 @@ export interface SpreadsheetMergeRange {
   eCol: number;
 }
 
+export interface SpreadsheetFilterOptions {
+  /** -1 or undefined = all columns; >= 0 = specific 0-based column index */
+  columnIndex?: number;
+  /** Keep row 0 header pinned at top during filtering (default true) */
+  keepHeader?: boolean;
+  /** Exact case & Vietnamese diacritics matching (default false = accent/case-insensitive) */
+  matchExact?: boolean;
+  /** Treat query as regular expression */
+  useRegex?: boolean;
+}
+
 export interface SpreadsheetPayload {
   kind: 'spreadsheet';
   sheets: SpreadsheetSheetSummary[];
   activeSheetIndex: number;
   rows: SpreadsheetCell[][];
   rowIndices?: number[];
+  headerRow?: SpreadsheetCell[];
   merges?: SpreadsheetMergeRange[];
   totalRows: number;
   filteredRows?: number;
+  filterError?: string;
   startRow: number;
   encoding?: string;
   warnings: string[];
@@ -674,7 +687,20 @@ export type HostToWebviewMessage =
   | { type: 'status'; state: 'loading' | 'queued' | 'error' | 'blocked'; message: string; detail?: string; canOpenAsHex?: boolean }
   | { type: 'hexChunk'; requestId: string; chunk: HexChunkData }
   | { type: 'hexSearchResult'; requestId: string; matches: number[]; patternLength: number; capped: boolean; error?: string }
-  | { type: 'spreadsheetPage'; requestId: string; sheetIndex: number; startRow: number; rows: SpreadsheetCell[][]; rowIndices?: number[]; merges?: SpreadsheetMergeRange[]; totalRows: number; filteredRows?: number; sheets?: SpreadsheetSheetSummary[] }
+  | {
+      type: 'spreadsheetPage';
+      requestId: string;
+      sheetIndex: number;
+      startRow: number;
+      rows: SpreadsheetCell[][];
+      rowIndices?: number[];
+      headerRow?: SpreadsheetCell[];
+      merges?: SpreadsheetMergeRange[];
+      totalRows: number;
+      filteredRows?: number;
+      filterError?: string;
+      sheets?: SpreadsheetSheetSummary[];
+    }
   | { type: 'docxLayoutBytes'; base64?: string; error?: string }
   | { type: 'emailAttachmentPreview'; index: number; filename: string; contentType: 'text' | 'image' | 'binary'; content: string; truncated?: boolean }
   | { type: 'archiveFilePreview'; requestId: string; entryPath: string; contentType: 'text' | 'image' | 'binary'; content: string; truncated?: boolean; passwordRequired?: boolean; wrongPassword?: boolean }
@@ -702,8 +728,29 @@ export type WebviewToHostMessage =
   | { type: 'requestReload'; forceEncoding?: string; switchView?: ViewerKind }
   | { type: 'requestHexChunk'; requestId: string; offset: number; length: number }
   | { type: 'requestHexSearch'; requestId: string; query: string; mode: 'hex' | 'text'; caseInsensitive?: boolean; startOffset?: number }
-  | { type: 'requestSpreadsheetPage'; requestId: string; sheetIndex: number; startRow: number; rowCount: number; filterQuery?: string }
-  | { type: 'mutateSpreadsheet'; mutation: SpreadsheetMutation; viewStartRow: number; pageSize: number }
+  | {
+      type: 'requestSpreadsheetPage';
+      requestId: string;
+      sheetIndex: number;
+      startRow: number;
+      rowCount: number;
+      filterQuery?: string;
+      filterOptions?: SpreadsheetFilterOptions;
+    }
+  | {
+      type: 'mutateSpreadsheet';
+      mutation: SpreadsheetMutation;
+      viewStartRow: number;
+      pageSize: number;
+      filterQuery?: string;
+      filterOptions?: SpreadsheetFilterOptions;
+    }
+  | {
+      type: 'copyFilteredSpreadsheet';
+      sheetIndex: number;
+      filterQuery?: string;
+      filterOptions?: SpreadsheetFilterOptions;
+    }
   | { type: 'requestDocxLayout' }
   | { type: 'requestEmailAttachment'; index: number; mode: 'preview' | 'save' }
   | { type: 'saveErdSvg'; svg: string; suggestedName: string }

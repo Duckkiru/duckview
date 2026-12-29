@@ -39,6 +39,7 @@ import type {
   SqliteOverviewInfo,
   SqliteSqlData,
   SqliteStructureInfo,
+  SpreadsheetFilterOptions,
   UiLanguageMode,
   UiThemeMode,
   ViewerKind,
@@ -48,7 +49,7 @@ import type {
 import { buildSafeDbTableMarkdown } from './sqliteHelpers';
 import { parseHexPattern, searchHexStream } from './hexSearch';
 import { deleteHotExitBackup, readHotExitBackup, writeHotExitBackup } from './hotExitStore';
-import { searchSheetRows } from './spreadsheetSearch';
+import { filterSheetRows, formatRowsAsTsv, invalidateSheetSearchIndex } from './spreadsheetSearch';
 import { SqliteQueryCancelledError, SqliteWorkerClient } from './sqliteWorkerClient';
 import { WorkerOomOrCrashError, WorkerPool } from './workerPool';
 import type { WorkerParseResponse, WorkerRequest } from '../workers/parseWorker';
@@ -1006,6 +1007,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       pageSize: number,
       reqId = 'sync',
       filterQuery?: string,
+      filterOptions?: SpreadsheetFilterOptions,
     ) => {
       const wb = session.cachedWorkbook;
       if (!wb) return;
@@ -1013,10 +1015,14 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       const sheet = wb.sheets[safeIdx];
       if (!sheet) return;
       const count = Math.min(500, Math.max(1, pageSize));
-      const q = filterQuery?.trim().toLowerCase() ?? '';
+      const q = filterQuery?.trim() ?? '';
 
       if (q) {
-        const matchedIndices = searchSheetRows(sheet, filterQuery ?? '');
+        const keepHeader = filterOptions?.keepHeader ?? true;
+        const { matchedIndices, error } = filterSheetRows(sheet, q, {
+          ...filterOptions,
+          keepHeader,
+        });
         const start = Math.max(0, Math.min(matchedIndices.length, startRow));
         const pageIndices = matchedIndices.slice(start, start + count);
         post({
@@ -1026,8 +1032,10 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           startRow: start,
           rows: pageIndices.map((idx) => sheet.rows[idx]),
           rowIndices: pageIndices,
-          totalRows: sheet.rows.length,
+          headerRow: keepHeader && sheet.rows.length > 0 ? sheet.rows[0] : undefined,
+          totalRows: keepHeader && sheet.rows.length > 0 ? Math.max(0, sheet.rows.length - 1) : sheet.rows.length,
           filteredRows: matchedIndices.length,
+          filterError: error,
           sheets: wb.sheets.map((s) => ({ name: s.name, rowCount: s.rows.length, colCount: s.colCount })),
         });
         return;
@@ -1040,6 +1048,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         sheetIndex: safeIdx,
         startRow: start,
         rows: sheet.rows.slice(start, start + count),
+        headerRow: sheet.rows[0],
         merges: sheet.merges,
         totalRows: sheet.rows.length,
         sheets: wb.sheets.map((s) => ({ name: s.name, rowCount: s.rows.length, colCount: s.colCount })),
@@ -1206,8 +1215,34 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         }
 
         case 'requestSpreadsheetPage':
-          pushSpreadsheetPage(msg.sheetIndex, msg.startRow, msg.rowCount, msg.requestId, msg.filterQuery);
+          pushSpreadsheetPage(
+            msg.sheetIndex,
+            msg.startRow,
+            msg.rowCount,
+            msg.requestId,
+            msg.filterQuery,
+            msg.filterOptions,
+          );
           break;
+
+        case 'copyFilteredSpreadsheet': {
+          const wb = session.cachedWorkbook;
+          if (!wb) return;
+          const safeIdx = Math.max(0, Math.min(wb.sheets.length - 1, msg.sheetIndex));
+          const sheet = wb.sheets[safeIdx];
+          if (!sheet) return;
+          const q = msg.filterQuery?.trim() ?? '';
+          const keepHeader = msg.filterOptions?.keepHeader ?? true;
+          const indices = q
+            ? filterSheetRows(sheet, q, { ...msg.filterOptions, keepHeader }).matchedIndices
+            : sheet.rows.map((_, idx) => idx);
+          const tsv = formatRowsAsTsv(sheet, indices, keepHeader && Boolean(q));
+          await vscode.env.clipboard.writeText(tsv);
+          vscode.window.showInformationMessage(
+            tHost(this.getResolvedLocale(), 'copiedFilteredRows', { count: indices.length }),
+          );
+          break;
+        }
 
         case 'mutateSpreadsheet': {
           if (!session.cachedWorkbook) return;
@@ -1217,26 +1252,58 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           );
           if (msg.mutation.op === 'recalculate') {
             const { activeSheetIndex } = applySpreadsheetMutation(session.cachedWorkbook, msg.mutation);
-            pushSpreadsheetPage(activeSheetIndex, msg.viewStartRow, msg.pageSize, 'recalc');
+            for (const s of session.cachedWorkbook.sheets) invalidateSheetSearchIndex(s);
+            pushSpreadsheetPage(
+              activeSheetIndex,
+              msg.viewStartRow,
+              msg.pageSize,
+              'recalc',
+              msg.filterQuery,
+              msg.filterOptions,
+            );
             break;
           }
           if (!ensureEditable('actionEditSheet')) return;
           const before = cloneWorkbook(session.cachedWorkbook);
           const { activeSheetIndex } = applySpreadsheetMutation(session.cachedWorkbook, msg.mutation);
+          for (const s of session.cachedWorkbook.sheets) invalidateSheetSearchIndex(s);
           const after = cloneWorkbook(session.cachedWorkbook);
 
           markDirty(
             `Spreadsheet ${msg.mutation.op}`,
             () => {
               session.cachedWorkbook = cloneWorkbook(before);
-              pushSpreadsheetPage(activeSheetIndex, msg.viewStartRow, msg.pageSize, 'undo');
+              for (const s of session.cachedWorkbook.sheets) invalidateSheetSearchIndex(s);
+              pushSpreadsheetPage(
+                activeSheetIndex,
+                msg.viewStartRow,
+                msg.pageSize,
+                'undo',
+                msg.filterQuery,
+                msg.filterOptions,
+              );
             },
             () => {
               session.cachedWorkbook = cloneWorkbook(after);
-              pushSpreadsheetPage(activeSheetIndex, msg.viewStartRow, msg.pageSize, 'redo');
+              for (const s of session.cachedWorkbook.sheets) invalidateSheetSearchIndex(s);
+              pushSpreadsheetPage(
+                activeSheetIndex,
+                msg.viewStartRow,
+                msg.pageSize,
+                'redo',
+                msg.filterQuery,
+                msg.filterOptions,
+              );
             },
           );
-          pushSpreadsheetPage(activeSheetIndex, msg.viewStartRow, msg.pageSize, 'mut');
+          pushSpreadsheetPage(
+            activeSheetIndex,
+            msg.viewStartRow,
+            msg.pageSize,
+            'mut',
+            msg.filterQuery,
+            msg.filterOptions,
+          );
           break;
         }
 

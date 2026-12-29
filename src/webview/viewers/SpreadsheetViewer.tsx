@@ -1,14 +1,16 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type {
   SpreadsheetCell,
+  SpreadsheetFilterOptions,
   SpreadsheetMergeRange,
   SpreadsheetMutation,
   SpreadsheetPayload,
   SpreadsheetSheetSummary,
 } from '../../core/protocol';
+import { extractHighlightTerms, findHighlightRanges } from '../../core/spreadsheetSearch';
 import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
@@ -19,18 +21,53 @@ interface Props {
 
 const PAGE_SIZE = 200;
 
+function renderHighlightedText(
+  text: string,
+  terms: string[],
+  matchExact: boolean,
+  regex: RegExp | null,
+) {
+  if (!text || (!regex && terms.length === 0)) return text;
+  const ranges = findHighlightRanges(text, terms, matchExact, regex);
+  if (ranges.length === 0) return text;
+
+  const nodes: Array<string | ReactElement> = [];
+  let cursor = 0;
+  for (let i = 0; i < ranges.length; i++) {
+    const [s, e] = ranges[i];
+    if (s > cursor) nodes.push(text.slice(cursor, s));
+    nodes.push(
+      <mark key={`${s}-${e}-${i}`} className="ufv-hl">
+        {text.slice(s, e)}
+      </mark>,
+    );
+    cursor = e;
+  }
+  if (cursor < text.length) nodes.push(text.slice(cursor));
+  return nodes;
+}
+
 export default function SpreadsheetViewer({ payload, canEdit }: Props) {
   const { t } = useI18n();
   const [sheets, setSheets] = useState<SpreadsheetSheetSummary[]>(payload.sheets);
   const [activeSheet, setActiveSheet] = useState(payload.activeSheetIndex);
   const [rows, setRows] = useState<SpreadsheetCell[][]>(payload.rows);
   const [rowIndices, setRowIndices] = useState<number[] | undefined>(payload.rowIndices);
+  const [headerRow, setHeaderRow] = useState<SpreadsheetCell[] | undefined>(
+    payload.headerRow ?? (payload.startRow === 0 ? payload.rows[0] : undefined),
+  );
   const [merges, setMerges] = useState<SpreadsheetMergeRange[] | undefined>(payload.merges);
   const [startRow, setStartRow] = useState(payload.startRow);
   const [totalRows, setTotalRows] = useState(payload.totalRows);
   const [filteredRows, setFilteredRows] = useState<number | undefined>(payload.filteredRows);
+  const [filterError, setFilterError] = useState<string | undefined>(payload.filterError);
 
   const [query, setQuery] = useState('');
+  const [filterCol, setFilterCol] = useState<number>(-1);
+  const [keepHeader, setKeepHeader] = useState(true);
+  const [matchExact, setMatchExact] = useState(false);
+  const [useRegex, setUseRegex] = useState(false);
+
   const [selected, setSelected] = useState<{ row: number; col: number }>({ row: 0, col: 0 });
   const [editing, setEditing] = useState(false);
   const [formulaInput, setFormulaInput] = useState('');
@@ -41,34 +78,56 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
   const [replaceText, setReplaceText] = useState('');
 
   const tableWrapRef = useRef<HTMLDivElement | null>(null);
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
   const resizeRef = useRef<{ col: number; startX: number; startW: number } | null>(null);
   const filterTimerRef = useRef<number | null>(null);
+  const latestReqIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     setSheets(payload.sheets);
     setActiveSheet(payload.activeSheetIndex);
     setRows(payload.rows);
     setRowIndices(payload.rowIndices);
+    setHeaderRow(payload.headerRow ?? (payload.startRow === 0 ? payload.rows[0] : undefined));
     setMerges(payload.merges);
     setStartRow(payload.startRow);
     setTotalRows(payload.totalRows);
     setFilteredRows(payload.filteredRows);
+    setFilterError(payload.filterError);
     setSelected({ row: 0, col: 0 });
     setEditing(false);
     setQuery('');
+    setFilterCol(-1);
+    latestReqIdRef.current = null;
   }, [payload]);
 
   useEffect(() => {
     return onHostMessage((msg) => {
       if (msg.type === 'spreadsheetPage') {
+        // Ignore superseded page/filter responses from earlier keystrokes
+        const isSyncPush =
+          msg.requestId === 'mut' ||
+          msg.requestId === 'undo' ||
+          msg.requestId === 'redo' ||
+          msg.requestId === 'recalc' ||
+          msg.requestId === 'sync';
+        if (!isSyncPush && latestReqIdRef.current && msg.requestId !== latestReqIdRef.current) {
+          return;
+        }
         if (msg.sheets) setSheets(msg.sheets);
         setActiveSheet(msg.sheetIndex);
         setStartRow(msg.startRow);
         setRows(msg.rows);
         setRowIndices(msg.rowIndices);
+        if (msg.headerRow) {
+          setHeaderRow(msg.headerRow);
+        } else if (msg.startRow === 0 && msg.filteredRows === undefined) {
+          setHeaderRow(msg.rows[0]);
+        }
         setMerges(msg.merges);
         setTotalRows(msg.totalRows);
         setFilteredRows(msg.filteredRows);
+        setFilterError(msg.filterError);
       }
     });
   }, []);
@@ -83,18 +142,110 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
     const onUp = () => {
       resizeRef.current = null;
     };
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        filterInputRef.current?.focus();
+        filterInputRef.current?.select();
+      }
+    };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('keydown', onGlobalKey);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('keydown', onGlobalKey);
+      if (filterTimerRef.current !== null) window.clearTimeout(filterTimerRef.current);
     };
   }, []);
 
-  const displayedRows = useMemo(
-    () => rows.map((r, idx) => ({ r, absRow: rowIndices ? (rowIndices[idx] ?? startRow + idx) : startRow + idx })),
-    [rows, rowIndices, startRow],
+  const currentFilterOptions = useMemo<SpreadsheetFilterOptions>(
+    () => ({
+      columnIndex: filterCol >= 0 ? filterCol : undefined,
+      keepHeader,
+      matchExact,
+      useRegex,
+    }),
+    [filterCol, keepHeader, matchExact, useRegex],
   );
+
+  const requestPage = (
+    sheetIdx: number,
+    nextStart: number,
+    nextFilter = query,
+    nextOpts: SpreadsheetFilterOptions = currentFilterOptions,
+  ) => {
+    setEditing(false);
+    const reqId = `sp-${sheetIdx}-${nextStart}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    latestReqIdRef.current = reqId;
+    getVsCodeApi().postMessage({
+      type: 'requestSpreadsheetPage',
+      requestId: reqId,
+      sheetIndex: sheetIdx,
+      startRow: nextStart,
+      rowCount: PAGE_SIZE,
+      filterQuery: nextFilter.trim() || undefined,
+      filterOptions: nextFilter.trim() ? nextOpts : undefined,
+    });
+  };
+
+  const triggerFilterNow = (
+    nextQuery: string,
+    nextOpts: SpreadsheetFilterOptions = currentFilterOptions,
+    debounceMs = 0,
+  ) => {
+    if (filterTimerRef.current !== null) {
+      window.clearTimeout(filterTimerRef.current);
+      filterTimerRef.current = null;
+    }
+    if (debounceMs > 0) {
+      filterTimerRef.current = window.setTimeout(() => {
+        requestPage(activeSheet, 0, nextQuery, nextOpts);
+      }, debounceMs);
+    } else {
+      requestPage(activeSheet, 0, nextQuery, nextOpts);
+    }
+  };
+
+  const handleFilterChange = (val: string) => {
+    setQuery(val);
+    triggerFilterNow(val, currentFilterOptions, val.trim() ? 100 : 0);
+  };
+
+  const clearFilter = () => {
+    setQuery('');
+    setFilterCol(-1);
+    setFilterError(undefined);
+    triggerFilterNow('', { columnIndex: undefined, keepHeader, matchExact, useRegex }, 0);
+  };
+
+  const mutate = (mutation: SpreadsheetMutation) => {
+    if (!canEdit && mutation.op !== 'recalculate') return;
+    getVsCodeApi().postMessage({
+      type: 'mutateSpreadsheet',
+      mutation,
+      viewStartRow: startRow,
+      pageSize: PAGE_SIZE,
+      filterQuery: query.trim() || undefined,
+      filterOptions: query.trim() ? currentFilterOptions : undefined,
+    });
+  };
+
+  const isFiltering = query.trim().length > 0;
+  const showPinnedHeader = Boolean(isFiltering && keepHeader && headerRow);
+
+  const displayedRows = useMemo(() => {
+    const dataEntries = rows.map((r, idx) => ({
+      r,
+      absRow: rowIndices ? (rowIndices[idx] ?? startRow + idx) : startRow + idx,
+      isPinnedHeader: false,
+    }));
+    if (showPinnedHeader && headerRow && dataEntries[0]?.absRow !== 0) {
+      return [{ r: headerRow, absRow: 0, isPinnedHeader: true }, ...dataEntries];
+    }
+    return dataEntries;
+  }, [rows, rowIndices, startRow, showPinnedHeader, headerRow]);
 
   const selectedEntry = useMemo(
     () => displayedRows.find((d) => d.absRow === selected.row),
@@ -107,36 +258,6 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
       setFormulaInput(currentCell?.formula ? `=${currentCell.formula}` : currentCell?.value ?? '');
     }
   }, [selected.row, selected.col, currentCell?.value, currentCell?.formula, editing]);
-
-  const requestPage = (sheetIdx: number, nextStart: number, nextFilter = query) => {
-    setEditing(false);
-    getVsCodeApi().postMessage({
-      type: 'requestSpreadsheetPage',
-      requestId: `${sheetIdx}-${nextStart}-${Date.now()}`,
-      sheetIndex: sheetIdx,
-      startRow: nextStart,
-      rowCount: PAGE_SIZE,
-      filterQuery: nextFilter.trim() || undefined,
-    });
-  };
-
-  const handleFilterChange = (val: string) => {
-    setQuery(val);
-    if (filterTimerRef.current !== null) window.clearTimeout(filterTimerRef.current);
-    filterTimerRef.current = window.setTimeout(() => {
-      requestPage(activeSheet, 0, val);
-    }, 120);
-  };
-
-  const mutate = (mutation: SpreadsheetMutation) => {
-    if (!canEdit && mutation.op !== 'recalculate') return;
-    getVsCodeApi().postMessage({
-      type: 'mutateSpreadsheet',
-      mutation,
-      viewStartRow: startRow,
-      pageSize: PAGE_SIZE,
-    });
-  };
 
   const commitCellEdit = (raw: string) => {
     setEditing(false);
@@ -154,11 +275,45 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
   const sheetSummary = sheets[activeSheet];
   const colCount = Math.max(1, sheetSummary?.colCount ?? 1);
 
+  const columnOptions = useMemo(() => {
+    const list: Array<{ idx: number; label: string }> = [];
+    for (let c = 0; c < Math.min(colCount, 100); c++) {
+      const letter = colIndexToLetter(c);
+      const headerName = (headerRow?.[c]?.value ?? '').trim();
+      const shortName = headerName.length > 18 ? `${headerName.slice(0, 17)}…` : headerName;
+      list.push({ idx: c, label: shortName ? `${letter} · ${shortName}` : letter });
+    }
+    return list;
+  }, [colCount, headerRow]);
+
+  // Highlight terms / safe compiled regex for cell text marking
+  const { highlightTerms, highlightRegex } = useMemo(() => {
+    const trimmed = query.trim();
+    if (!trimmed || filterError) {
+      return { highlightTerms: [] as string[], highlightRegex: null as RegExp | null };
+    }
+    if (useRegex) {
+      if (trimmed.length > 200) return { highlightTerms: [] as string[], highlightRegex: null };
+      try {
+        return {
+          highlightTerms: [] as string[],
+          highlightRegex: new RegExp(trimmed, matchExact ? 'g' : 'gi'),
+        };
+      } catch {
+        return { highlightTerms: [] as string[], highlightRegex: null };
+      }
+    }
+    return {
+      highlightTerms: extractHighlightTerms(trimmed, matchExact),
+      highlightRegex: null as RegExp | null,
+    };
+  }, [query, matchExact, useRegex, filterError]);
+
   // Merge lookup maps (disabled when filtering rows out of order)
   const { mergeOriginMap, mergeHiddenSet } = useMemo(() => {
     const origins = new Map<string, { rowSpan: number; colSpan: number }>();
     const hidden = new Set<string>();
-    if (!merges || query.trim()) return { mergeOriginMap: origins, mergeHiddenSet: hidden };
+    if (!merges || isFiltering) return { mergeOriginMap: origins, mergeHiddenSet: hidden };
     const pageEnd = startRow + rows.length - 1;
     for (const m of merges) {
       if (m.eRow < startRow || m.sRow > pageEnd) continue;
@@ -176,7 +331,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
       }
     }
     return { mergeOriginMap: origins, mergeHiddenSet: hidden };
-  }, [merges, query, startRow, rows.length]);
+  }, [merges, isFiltering, startRow, rows.length]);
 
   const handleGridKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (editing || displayedRows.length === 0) return;
@@ -186,7 +341,11 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
       const val = currentCell?.value ?? '';
       if (val) {
         e.preventDefault();
-        getVsCodeApi().postMessage({ type: 'copyPlainText', text: val, label: `${colIndexToLetter(selected.col)}${selected.row + 1}` });
+        getVsCodeApi().postMessage({
+          type: 'copyPlainText',
+          text: val,
+          label: `${colIndexToLetter(selected.col)}${selected.row + 1}`,
+        });
       }
       return;
     }
@@ -242,12 +401,110 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
 
         <span className="ufv-divider" />
 
-        <input
-          className="ufv-input ufv-search-input"
-          placeholder={t('sheet.filterPlaceholder')}
-          value={query}
-          onChange={(e) => handleFilterChange(e.target.value)}
-        />
+        <div className="ufv-filter-group">
+          <select
+            className="ufv-select ufv-filter-col-select"
+            value={filterCol}
+            title={t('sheet.filterColSelectTitle')}
+            onChange={(e) => {
+              const nextCol = Number(e.target.value);
+              setFilterCol(nextCol);
+              if (query.trim()) {
+                triggerFilterNow(query, {
+                  columnIndex: nextCol >= 0 ? nextCol : undefined,
+                  keepHeader,
+                  matchExact,
+                  useRegex,
+                });
+              }
+            }}
+          >
+            <option value={-1}>{t('sheet.filterAllCols')}</option>
+            {columnOptions.map((opt) => (
+              <option key={opt.idx} value={opt.idx}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          <div className="ufv-search-wrap">
+            <input
+              ref={filterInputRef}
+              className="ufv-input ufv-search-input"
+              placeholder={t('sheet.filterPlaceholder')}
+              title={t('sheet.filterHelpTitle')}
+              value={query}
+              onChange={(e) => handleFilterChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  clearFilter();
+                  tableWrapRef.current?.focus({ preventScroll: true });
+                } else if (e.key === 'Enter') {
+                  e.preventDefault();
+                  triggerFilterNow(query, currentFilterOptions, 0);
+                }
+              }}
+            />
+            {query && (
+              <button
+                type="button"
+                className="ufv-search-clear"
+                title={t('sheet.filterClearTitle')}
+                onClick={clearFilter}
+              >
+                ✕
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className={`ufv-btn ufv-btn-ghost ${matchExact ? 'ufv-btn-active' : ''}`}
+            title={t('sheet.filterExactTitle')}
+            onClick={() => {
+              const next = !matchExact;
+              setMatchExact(next);
+              if (query.trim()) {
+                triggerFilterNow(query, { ...currentFilterOptions, matchExact: next });
+              }
+            }}
+          >
+            Aa
+          </button>
+
+          <button
+            type="button"
+            className={`ufv-btn ufv-btn-ghost ${useRegex ? 'ufv-btn-active' : ''}`}
+            title={t('sheet.filterRegexTitle')}
+            onClick={() => {
+              const next = !useRegex;
+              setUseRegex(next);
+              if (query.trim()) {
+                triggerFilterNow(query, { ...currentFilterOptions, useRegex: next });
+              }
+            }}
+          >
+            .*
+          </button>
+
+          <button
+            type="button"
+            className={`ufv-btn ufv-btn-ghost ${keepHeader ? 'ufv-btn-active' : ''}`}
+            title={t('sheet.filterHeaderTitle')}
+            onClick={() => {
+              const next = !keepHeader;
+              setKeepHeader(next);
+              if (query.trim()) {
+                triggerFilterNow(query, { ...currentFilterOptions, keepHeader: next });
+              }
+            }}
+          >
+            {t('sheet.filterHeaderBtn')}
+          </button>
+        </div>
+
+        <span className="ufv-divider" />
 
         <button
           className={`ufv-btn ufv-btn-ghost ${wrapText ? 'ufv-btn-active' : ''}`}
@@ -322,6 +579,44 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
         )}
       </div>
 
+      {isFiltering && (
+        <div className={`ufv-sheet-bar ${filterError ? 'ufv-banner-err' : ''}`}>
+          {filterError ? (
+            <span className="ufv-field-error">⚠ {filterError}</span>
+          ) : (
+            <span className="ufv-badge ufv-btn-active">
+              {t('sheet.matchedRows', { filtered: filteredRows ?? rows.length, total: totalRows })}
+            </span>
+          )}
+          {filterCol >= 0 && (
+            <span className="ufv-badge">
+              {columnOptions.find((o) => o.idx === filterCol)?.label ?? colIndexToLetter(filterCol)}
+            </span>
+          )}
+          <span className="ufv-spacer" />
+          {!filterError && (filteredRows ?? rows.length) > 0 && (
+            <button
+              type="button"
+              className="ufv-btn"
+              title={t('sheet.filterCopyTitle')}
+              onClick={() =>
+                getVsCodeApi().postMessage({
+                  type: 'copyFilteredSpreadsheet',
+                  sheetIndex: activeSheet,
+                  filterQuery: query.trim(),
+                  filterOptions: currentFilterOptions,
+                })
+              }
+            >
+              📋 {t('sheet.filterCopyBtn')}
+            </button>
+          )}
+          <button type="button" className="ufv-btn ufv-btn-ghost" onClick={clearFilter}>
+            ✕ {t('sheet.filterResetBtn')}
+          </button>
+        </div>
+      )}
+
       {showReplace && canEdit && (
         <div className="ufv-sheet-bar">
           <input
@@ -369,7 +664,10 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
             <tr>
               <th className="ufv-row-num">#</th>
               {Array.from({ length: colCount }, (_, c) => (
-                <th key={c} className="ufv-col-th">
+                <th
+                  key={c}
+                  className={`ufv-col-th ${filterCol === c ? 'ufv-col-th-filtered' : ''}`}
+                >
                   <span>{colIndexToLetter(c)}</span>
                   <span
                     className="ufv-col-resizer"
@@ -394,8 +692,11 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
             </tr>
           </thead>
           <tbody>
-            {displayedRows.map(({ r, absRow }) => (
-              <tr key={absRow} className={absRow === 0 ? 'ufv-row-header' : ''}>
+            {displayedRows.map(({ r, absRow, isPinnedHeader }) => (
+              <tr
+                key={isPinnedHeader ? 'pinned-header-0' : absRow}
+                className={absRow === 0 ? 'ufv-row-header' : ''}
+              >
                 <td className="ufv-row-num">{absRow + 1}</td>
                 {Array.from({ length: colCount }, (_, c) => {
                   const key = `${absRow}:${c}`;
@@ -405,6 +706,11 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
                   const isSel = selected.row === absRow && selected.col === c;
                   const isNum = cell?.type === 'number';
                   const isFormula = Boolean(cell?.formula);
+                  const shouldHighlight =
+                    isFiltering &&
+                    !isPinnedHeader &&
+                    (filterCol < 0 || filterCol === c) &&
+                    Boolean(cell?.value);
                   return (
                     <td
                       key={c}
@@ -436,6 +742,8 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
                           }}
                           onBlur={() => commitCellEdit(formulaInput)}
                         />
+                      ) : shouldHighlight ? (
+                        renderHighlightedText(cell?.value ?? '', highlightTerms, matchExact, highlightRegex)
                       ) : (
                         cell?.value ?? ''
                       )}
@@ -444,6 +752,19 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
                 })}
               </tr>
             ))}
+
+            {isFiltering && rows.length === 0 && (
+              <tr>
+                <td colSpan={colCount + 1} className="ufv-empty-filter-cell">
+                  <div className="ufv-empty-filter-box">
+                    <span>{t('sheet.filterNoMatches', { query: query.trim() })}</span>
+                    <button type="button" className="ufv-btn ufv-btn-primary" onClick={clearFilter}>
+                      {t('sheet.filterResetBtn')}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -468,6 +789,8 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
               className={`ufv-sheet-tab ${idx === activeSheet ? 'ufv-sheet-tab-active' : ''}`}
               onClick={() => {
                 setQuery('');
+                setFilterCol(-1);
+                setFilterError(undefined);
                 requestPage(idx, 0, '');
               }}
               onDoubleClick={() => {
