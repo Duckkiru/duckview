@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   EditMode,
   FileMetadata,
@@ -13,6 +13,55 @@ import type {
 } from '../core/protocol';
 import { I18nContext, createI18nValue, type I18nKey } from './i18n';
 import { getVsCodeApi, onHostMessage } from './vscodeApi';
+
+interface ErrorBoundaryProps {
+  resetKey: string;
+  onOpenHex: () => void;
+  fallbackLabel: string;
+  retryLabel: string;
+  children: ReactNode;
+}
+
+class ViewerErrorBoundary extends Component<ErrorBoundaryProps, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidUpdate(prevProps: ErrorBoundaryProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="ufv-center-state">
+          <div className="ufv-error-box">
+            <strong>{this.state.error.message || 'Viewer render error'}</strong>
+          </div>
+          <div className="ufv-actions-group">
+            <button
+              className="ufv-btn"
+              onClick={() => {
+                this.setState({ error: null });
+                getVsCodeApi().postMessage({ type: 'requestReload' });
+              }}
+            >
+              {this.props.retryLabel}
+            </button>
+            <button className="ufv-btn ufv-btn-primary" onClick={this.props.onOpenHex}>
+              {this.props.fallbackLabel}
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const SpreadsheetViewer = lazy(() => import('./viewers/SpreadsheetViewer'));
 const WordViewer = lazy(() => import('./viewers/WordViewer'));
@@ -87,6 +136,8 @@ export default function App() {
     state: 'loading',
     message: createI18nValue(document.documentElement.dataset.ufvLang === 'vi' ? 'vi' : 'en').t('app.initializing'),
   }));
+  const [initStalled, setInitStalled] = useState(false);
+  const receivedHostMsgRef = useRef(false);
   const [fileChanged, setFileChanged] = useState(false);
   const [siblingAlert, setSiblingAlert] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -113,6 +164,8 @@ export default function App() {
 
   useEffect(() => {
     const unsub = onHostMessage((msg) => {
+      receivedHostMsgRef.current = true;
+      setInitStalled(false);
       switch (msg.type) {
         case 'init':
           setMetadata(msg.metadata);
@@ -186,8 +239,26 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
 
     getVsCodeApi().postMessage({ type: 'ready' });
+    // Retry handshake automatically if Extension Host was restarting or webview bridge lagged
+    let attempts = 0;
+    const retryTimer = window.setInterval(() => {
+      if (receivedHostMsgRef.current) {
+        window.clearInterval(retryTimer);
+        return;
+      }
+      attempts++;
+      getVsCodeApi().postMessage({ type: 'ready' });
+      if (attempts >= 10) {
+        setInitStalled(true);
+      }
+      if (attempts >= 25) {
+        window.clearInterval(retryTimer);
+      }
+    }, 350);
+
     return () => {
       unsub();
+      window.clearInterval(retryTimer);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, []);
@@ -473,17 +544,36 @@ export default function App() {
               <strong>{status.message}</strong>
               {status.detail && <p>{status.detail}</p>}
             </div>
-            {status.canOpenAsHex && (
-              <button
-                className="ufv-btn ufv-btn-primary"
-                onClick={() => getVsCodeApi().postMessage({ type: 'openAsHex' })}
-              >
-                {t('app.openHexFallback')}
-              </button>
-            )}
+            <div className="ufv-actions-group">
+              {initStalled && (
+                <button
+                  className="ufv-btn ufv-btn-primary"
+                  onClick={() => {
+                    setInitStalled(false);
+                    getVsCodeApi().postMessage({ type: 'ready' });
+                  }}
+                >
+                  {t('app.reloadBtn')}
+                </button>
+              )}
+              {status.canOpenAsHex && (
+                <button
+                  className="ufv-btn ufv-btn-primary"
+                  onClick={() => getVsCodeApi().postMessage({ type: 'openAsHex' })}
+                >
+                  {t('app.openHexFallback')}
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           payload && (
+            <ViewerErrorBoundary
+              resetKey={`${metadata?.fileName ?? ''}:${payload.kind}:${metadata?.mtimeMs ?? 0}`}
+              onOpenHex={() => getVsCodeApi().postMessage({ type: 'openAsHex' })}
+              fallbackLabel={t('app.openHexFallback')}
+              retryLabel={t('app.reloadBtn')}
+            >
             <Suspense fallback={<div className="ufv-center-state">{t('app.loadingViewer')}</div>}>
               {payload.kind === 'spreadsheet' && (
                 <SpreadsheetViewer payload={payload} canEdit={canEdit} />
@@ -528,6 +618,7 @@ export default function App() {
                 <HexViewer payload={payload} canEdit={canEdit} />
               )}
             </Suspense>
+            </ViewerErrorBoundary>
           )
         )}
       </div>

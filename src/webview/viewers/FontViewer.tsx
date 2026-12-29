@@ -14,19 +14,22 @@ export default function FontViewer({ payload }: Props) {
   const [sampleText, setSampleText] = useState(
     'The quick brown fox jumps over the lazy dog · Tiếng Việt: Ă Â Đ Ê Ô Ơ Ư 0123456789',
   );
-  const [loadedFamily, setLoadedFamily] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    const uniqueName = `ufv-font-${Date.now()}`;
-    const face = new FontFace(uniqueName, `url("${payload.fontUri}")`);
+    let addedFace: FontFace | null = null;
+    setLoaded(false);
+    setError(null);
+    const face = new FontFace('ufv-preview-font', `url("${payload.fontUri}")`);
     face
       .load()
-      .then((loaded) => {
+      .then((loadedFace) => {
         if (cancelled) return;
-        document.fonts.add(loaded);
-        setLoadedFamily(uniqueName);
+        addedFace = loadedFace;
+        document.fonts.add(loadedFace);
+        setLoaded(true);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
@@ -34,6 +37,9 @@ export default function FontViewer({ payload }: Props) {
 
     return () => {
       cancelled = true;
+      if (addedFace) {
+        document.fonts.delete(addedFace);
+      }
     };
   }, [payload.fontUri]);
 
@@ -55,11 +61,11 @@ export default function FontViewer({ payload }: Props) {
 
         {error && <div className="ufv-error-box">{t('font.loadError', { err: error })}</div>}
 
-        <div className="ufv-font-samples" style={{ fontFamily: loadedFamily ? `"${loadedFamily}"` : 'inherit' }}>
+        <div className={`ufv-font-samples ${loaded ? 'ufv-font-loaded' : ''}`}>
           {[14, 18, 24, 32, 48].map((sz) => (
             <div key={sz} className="ufv-font-row">
               <span className="ufv-meta-muted">{sz}px</span>
-              <span style={{ fontSize: `${sz}px` }}>{sampleText}</span>
+              <span className={`ufv-font-sz-${sz}`}>{sampleText}</span>
             </div>
           ))}
         </div>
@@ -67,7 +73,7 @@ export default function FontViewer({ payload }: Props) {
         {payload.glyphs.length > 0 && (
           <div className="ufv-glyph-section">
             <h4>{t('font.glyphHeading', { count: payload.glyphs.length })}</h4>
-            <div className="ufv-glyph-grid" style={{ fontFamily: loadedFamily ? `"${loadedFamily}"` : 'inherit' }}>
+            <div className={`ufv-glyph-grid ${loaded ? 'ufv-font-loaded' : ''}`}>
               {payload.glyphs.map((ch, idx) => (
                 <div key={idx} className="ufv-glyph-cell" title={`U+${ch.codePointAt(0)?.toString(16).toUpperCase()}`}>
                   {ch}

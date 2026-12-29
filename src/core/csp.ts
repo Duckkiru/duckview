@@ -2,6 +2,7 @@
 // All Rights Reserved.
 
 import { randomBytes } from 'node:crypto';
+import { extname } from 'node:path';
 import type { ViewerKind } from './protocol';
 
 export interface CspOptions {
@@ -22,6 +23,23 @@ export interface CspOptions {
 
 export function createCspNonce(): string {
   return randomBytes(16).toString('base64');
+}
+
+/**
+ * Predicts initial CSP viewer kind from filename extension so formats needing
+ * WASM (`pdf`) or scoped inline styles (`word`, `email`, `notebook`, `epub`)
+ * get the exact CSP on frame 1 without a second webview HTML reload.
+ */
+export function predictInitialCspKind(fileName: string): ViewerKind {
+  const ext = extname(fileName).toLowerCase();
+  if (ext === '.pdf') return 'pdf';
+  if (ext === '.epub') return 'epub';
+  if (ext === '.ipynb') return 'notebook';
+  if (ext === '.docx' || ext === '.docm' || ext === '.doc' || ext === '.odt' || ext === '.rtf') {
+    return 'word';
+  }
+  if (ext === '.eml' || ext === '.ics' || ext === '.vcf') return 'email';
+  return 'hex';
 }
 
 export function getCspProfileForViewer(

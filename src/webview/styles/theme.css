@@ -2263,6 +2263,32 @@ body,
   margin: 8px 0;
 }
 
+/* CSP-safe Font preview & Image zoom classes (zero inline style attributes) */
+.ufv-font-loaded { font-family: "ufv-preview-font", var(--ufv-font); }
+.ufv-font-sz-14 { font-size: 14px; }
+.ufv-font-sz-18 { font-size: 18px; }
+.ufv-font-sz-24 { font-size: 24px; }
+.ufv-font-sz-32 { font-size: 32px; }
+.ufv-font-sz-48 { font-size: 48px; }
+
+.ufv-media-img { transform-origin: center center; }
+.ufv-zoom-25 { transform: scale(0.25); }
+.ufv-zoom-50 { transform: scale(0.5); }
+.ufv-zoom-75 { transform: scale(0.75); }
+.ufv-zoom-100 { transform: scale(1); }
+.ufv-zoom-125 { transform: scale(1.25); }
+.ufv-zoom-150 { transform: scale(1.5); }
+.ufv-zoom-175 { transform: scale(1.75); }
+.ufv-zoom-200 { transform: scale(2); }
+.ufv-zoom-225 { transform: scale(2.25); }
+.ufv-zoom-250 { transform: scale(2.5); }
+.ufv-zoom-275 { transform: scale(2.75); }
+.ufv-zoom-300 { transform: scale(3); }
+.ufv-zoom-325 { transform: scale(3.25); }
+.ufv-zoom-350 { transform: scale(3.5); }
+.ufv-zoom-375 { transform: scale(3.75); }
+.ufv-zoom-400 { transform: scale(4); }
+
 @media (max-width: 780px) {
   .ufv-toolbar {
     height: auto;

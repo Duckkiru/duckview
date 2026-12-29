@@ -2,7 +2,7 @@
   "name": "duckview",
   "displayName": "DuckView",
   "description": "%extension.description%",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "publisher": "duckkiru",
   "author": {
     "name": "Duckkiru",
@@ -44,6 +44,7 @@
   },
   "activationEvents": [
     "onCustomEditor:universalViewer.editor",
+    "onCustomEditor:universalViewer.optionEditor",
     "onCustomEditor:universalViewer.hexEditor",
     "onCommand:universalViewer.openWith",
     "onCommand:universalViewer.openAsHex",

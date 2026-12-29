@@ -19,7 +19,7 @@ import {
 } from './atomicWriter';
 import { ChunkedReader } from './chunkedReader';
 import { CircuitBreaker } from './circuitBreaker';
-import { buildWebviewCsp, createCspNonce, getCspProfileForViewer } from './csp';
+import { buildWebviewCsp, createCspNonce, getCspProfileForViewer, predictInitialCspKind } from './csp';
 import { convertDocumentToPdfWithLibreOffice, detectExternalTool } from './externalTools';
 import { createFileAccessor, type FileAccessor, type FileDisposable } from './fileAccessor';
 import { detectFileFormat } from './formatDetector';
@@ -73,6 +73,8 @@ type DocOpsBundle = typeof import('../lazy/docOps');
 const MAX_FULL_PARSE_BYTES = 100 * 1024 * 1024;
 const SQLITE_WASM_CAP = 500 * 1024 * 1024;
 export const ORPHAN_TMP_STATE_KEY = 'ufv.orphanTmpFiles';
+const UI_THEME_STATE_KEY = 'ufv.ui.theme';
+const UI_LANG_STATE_KEY = 'ufv.ui.language';
 
 export interface SiblingSaveEvent {
   uriString: string;
@@ -107,6 +109,10 @@ interface SessionResources {
   pendingHexPatches: HexBytePatch[];
   lastMarkdownExport?: SafeMarkdownExport;
   lastMetadata?: FileMetadata;
+  lastPayload?: ViewerPayload;
+  lastStatus?: Extract<HostToWebviewMessage, { type: 'status' }>;
+  isLoading: boolean;
+  loadGeneration: number;
   editMode: EditMode;
   editLockReason?: string;
   editConfirmedInTab: boolean;
@@ -354,6 +360,8 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       chunkedReader,
       leases: [],
       pendingHexPatches: [],
+      isLoading: false,
+      loadGeneration: 0,
       editMode: 'view', // Read-First: ALWAYS open in Read-Only mode!
       editConfirmedInTab: false,
       dirty: false,
@@ -365,15 +373,63 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
 
     let currentViewOverride: ViewerKind | undefined = this.forceHexOnly ? 'hex' : undefined;
     let currentEncodingOverride: string | undefined;
-    let activeCspKind: ViewerKind = currentViewOverride ?? 'hex';
+    let activeCspKind: ViewerKind = currentViewOverride ?? predictInitialCspKind(accessor.fileName);
     let pendingInit: { metadata: FileMetadata; payload: ViewerPayload } | null = null;
 
     const cspKey = (k: ViewerKind) => JSON.stringify(getCspProfileForViewer(k));
 
     const post = (msg: HostToWebviewMessage) => {
       if (!session.disposed) {
+        if (msg.type === 'status') {
+          session.lastStatus = msg;
+        } else if (msg.type === 'init') {
+          session.lastMetadata = msg.metadata;
+          session.lastPayload = msg.payload;
+          session.lastStatus = undefined;
+        }
         void webviewPanel.webview.postMessage(msg);
       }
+    };
+
+    const buildReplayPayload = (): ViewerPayload | undefined => {
+      const p = session.lastPayload;
+      if (!p) return undefined;
+      if (p.kind === 'word' && session.cachedWordHtml !== undefined) {
+        return { ...p, sanitizedHtml: session.cachedWordHtml };
+      }
+      if (p.kind === 'presentation' && session.cachedSlides) {
+        return { ...p, slides: session.cachedSlides };
+      }
+      if (p.kind === 'text' && session.cachedTextContent !== undefined) {
+        return {
+          ...p,
+          content: session.cachedTextContent,
+          lineCount: session.cachedTextContent.split(/\r?\n/).length,
+        };
+      }
+      if (p.kind === 'svg' && session.cachedTextContent !== undefined) {
+        return { ...p, rawXml: session.cachedTextContent };
+      }
+      if (p.kind === 'spreadsheet' && session.cachedWorkbook) {
+        const idx = Math.max(0, Math.min(session.cachedWorkbook.sheets.length - 1, p.activeSheetIndex));
+        const sheet = session.cachedWorkbook.sheets[idx];
+        if (sheet) {
+          return {
+            ...p,
+            sheets: session.cachedWorkbook.sheets.map((s) => ({
+              name: s.name,
+              rowCount: s.rows.length,
+              colCount: s.colCount,
+            })),
+            activeSheetIndex: idx,
+            rows: sheet.rows.slice(0, 200),
+            merges: sheet.merges,
+            totalRows: sheet.rows.length,
+            startRow: 0,
+          };
+        }
+      }
+      return p;
     };
 
     const ensureEditable = (actionKey: HostI18nKey): boolean => {
@@ -451,18 +507,26 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
 
     const loadDocument = async () => {
       if (session.disposed) return;
+      const myGen = ++session.loadGeneration;
+      session.isLoading = true;
+      session.lastPayload = undefined;
       const loc = this.getResolvedLocale();
-      await releaseSessionLeases();
-      session.dirty = false;
-      session.editMode = 'view';
-      session.editLockReason = undefined;
-      chunkedReader.clearCache();
+      let acquiredSlot: OpenSlot | undefined;
+      let targetKind: ViewerKind = currentViewOverride ?? 'hex';
 
-      post({ type: 'status', state: 'queued', message: tHost(loc, 'statusWaitingSlot') });
+      try {
+        await releaseSessionLeases();
+        if (session.disposed || session.loadGeneration !== myGen) return;
+        session.dirty = false;
+        session.editMode = 'view';
+        session.editLockReason = undefined;
+        chunkedReader.clearCache();
 
-      if (!session.openSlot) {
+        post({ type: 'status', state: 'queued', message: tHost(loc, 'statusWaitingSlot') });
+
         try {
-          session.openSlot = await this.openQueue.acquire(session.abortController.signal);
+          acquiredSlot = await this.openQueue.acquire(session.abortController.signal);
+          session.openSlot = acquiredSlot;
         } catch (err) {
           post({
             type: 'status',
@@ -471,83 +535,83 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           });
           return;
         }
-      }
 
-      if (session.disposed) return;
-      post({ type: 'status', state: 'loading', message: tHost(loc, 'statusInspecting') });
+        if (session.disposed || session.loadGeneration !== myGen) return;
+        post({ type: 'status', state: 'loading', message: tHost(loc, 'statusInspecting') });
 
-      let stat;
-      try {
-        stat = await chunkedReader.stat();
-      } catch (err) {
-        post({
-          type: 'status',
-          state: 'error',
-          message: tHost(loc, 'statusStatFailed'),
-          detail: err instanceof Error ? err.message : String(err),
-        });
-        return;
-      }
+        let stat;
+        try {
+          stat = await chunkedReader.stat();
+        } catch (err) {
+          post({
+            type: 'status',
+            state: 'error',
+            message: tHost(loc, 'statusStatFailed'),
+            detail: err instanceof Error ? err.message : String(err),
+          });
+          return;
+        }
 
-      const fingerprint = `${stat.size}:${Math.floor(stat.mtimeMs)}`;
-      const breakerState = this.circuitBreaker.check(document.uri.toString(), fingerprint);
+        const fingerprint = `${stat.size}:${Math.floor(stat.mtimeMs)}`;
+        const breakerState = this.circuitBreaker.check(document.uri.toString(), fingerprint);
 
-      const headBytes = stat.size > 0 ? await chunkedReader.readRange(0, Math.min(stat.size, 8192)) : new Uint8Array(0);
-      const detected = await detectFileFormat(accessor.fileName, headBytes);
-      const targetKind: ViewerKind = currentViewOverride ?? detected.viewerKind;
+        const headBytes = stat.size > 0 ? await chunkedReader.readRange(0, Math.min(stat.size, 8192)) : new Uint8Array(0);
+        const detected = await detectFileFormat(accessor.fileName, headBytes);
+        targetKind = currentViewOverride ?? detected.viewerKind;
 
-      if (breakerState.isOpen && targetKind !== 'hex') {
-        post({
-          type: 'status',
-          state: 'blocked',
-          message: tHost(loc, 'statusBreakerLocked', { count: breakerState.failureCount }),
-          detail: breakerState.lastReason,
-          canOpenAsHex: true,
-        });
-        return;
-      }
+        if (breakerState.isOpen && targetKind !== 'hex') {
+          post({
+            type: 'status',
+            state: 'blocked',
+            message: tHost(loc, 'statusBreakerLocked', { count: breakerState.failureCount }),
+            detail: breakerState.lastReason,
+            canOpenAsHex: true,
+          });
+          return;
+        }
 
-      const cfg = vscode.workspace.getConfiguration('universalViewer');
-      const isTrusted = vscode.workspace.isTrusted;
-      const confirmBeforeEdit = cfg.get<boolean>('ui.confirmBeforeEdit', true);
+        const cfg = vscode.workspace.getConfiguration('universalViewer');
+        const isTrusted = vscode.workspace.isTrusted;
+        const confirmBeforeEdit = cfg.get<boolean>('ui.confirmBeforeEdit', true);
 
-      if (this.libreOfficePathCache === undefined && isTrusted) {
-        this.libreOfficePathCache = await detectExternalTool('libreoffice', {
-          libreOfficePath: cfg.get<string>('tools.libreOfficePath', ''),
-        });
-      }
+        if (this.libreOfficePathCache === undefined && isTrusted) {
+          this.libreOfficePathCache = await detectExternalTool('libreoffice', {
+            libreOfficePath: cfg.get<string>('tools.libreOfficePath', ''),
+          });
+        }
 
-      const metadata: FileMetadata = {
-        fileName: accessor.fileName,
-        fileSize: stat.size,
-        mtimeMs: stat.mtimeMs,
-        extension: detected.extension,
-        detectedMime: detected.detectedMime,
-        detectedExt: detected.detectedExt,
-        isWorkspaceTrusted: isTrusted,
-        uiTheme: this.getUiTheme(),
-        uiLanguage: this.getUiLanguage(),
-        resolvedLocale: loc,
-        editMode: session.editMode,
-        editLockReason: !isTrusted
-          ? tHost(loc, 'lockUntrusted')
-          : targetKind === 'sqlDump'
-            ? tHost(loc, 'lockSqlDump')
-            : undefined,
-        confirmBeforeEdit,
-        isLegacyFormat: detected.isLegacyFormat,
-        saveTargetExt: detected.saveTargetExt,
-        canDirectSave: isTrusted && !detected.isLegacyFormat && targetKind !== 'sqlDump',
-        viewerKind: targetKind,
-        availableViews: detected.availableViews,
-      };
+        const metadata: FileMetadata = {
+          fileName: accessor.fileName,
+          fileSize: stat.size,
+          mtimeMs: stat.mtimeMs,
+          extension: detected.extension,
+          detectedMime: detected.detectedMime,
+          detectedExt: detected.detectedExt,
+          isWorkspaceTrusted: isTrusted,
+          uiTheme: this.getUiTheme(),
+          uiLanguage: this.getUiLanguage(),
+          resolvedLocale: loc,
+          editMode: session.editMode,
+          editLockReason: !isTrusted
+            ? tHost(loc, 'lockUntrusted')
+            : targetKind === 'sqlDump'
+              ? tHost(loc, 'lockSqlDump')
+              : undefined,
+          confirmBeforeEdit,
+          isLegacyFormat: detected.isLegacyFormat,
+          saveTargetExt: detected.saveTargetExt,
+          canDirectSave: isTrusted && !detected.isLegacyFormat && targetKind !== 'sqlDump',
+          viewerKind: targetKind,
+          availableViews: detected.availableViews,
+        };
 
-      if (cspKey(targetKind) !== cspKey(activeCspKind)) {
-        activeCspKind = targetKind;
-        webviewPanel.webview.html = this.buildWebviewHtml(webviewPanel.webview, targetKind);
-        return;
-      }
-      session.lastMetadata = metadata;
+        if (cspKey(targetKind) !== cspKey(activeCspKind)) {
+          activeCspKind = targetKind;
+          session.isLoading = false;
+          webviewPanel.webview.html = this.buildWebviewHtml(webviewPanel.webview, targetKind);
+          return;
+        }
+        session.lastMetadata = metadata;
 
       // 1. Chunked Hex Viewer
       if (targetKind === 'hex') {
@@ -916,6 +980,24 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           canOpenAsHex: true,
         });
       }
+      } catch (outerErr) {
+        const message = outerErr instanceof Error ? outerErr.message : String(outerErr);
+        post({
+          type: 'status',
+          state: 'error',
+          message: tHost(loc, 'statusRenderFailed'),
+          detail: message,
+          canOpenAsHex: targetKind !== 'hex',
+        });
+      } finally {
+        if (session.loadGeneration === myGen) {
+          session.isLoading = false;
+        }
+        acquiredSlot?.release();
+        if (session.openSlot === acquiredSlot) {
+          session.openSlot = undefined;
+        }
+      }
     };
 
     const pushSpreadsheetPage = (
@@ -968,6 +1050,9 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       if (!session.sqliteClient) return;
       try {
         const overview = (await session.sqliteClient.call('getOverview')) as SqliteOverviewInfo;
+        if (session.lastPayload?.kind === 'sqlite') {
+          session.lastPayload = { ...session.lastPayload, overview };
+        }
         post({ type: 'sqliteOverview', overview });
       } catch {
         // Ignore if disposed or cancelled
@@ -987,12 +1072,30 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     const msgSub = webviewPanel.webview.onDidReceiveMessage(async (msg: WebviewToHostMessage) => {
       if (session.disposed) return;
 
+      try {
       switch (msg.type) {
         case 'ready':
           if (pendingInit) {
             const toSend = pendingInit;
             pendingInit = null;
             post({ type: 'init', metadata: toSend.metadata, payload: toSend.payload });
+            if (session.dirty) post({ type: 'dirtyState', dirty: true });
+          } else if (session.lastMetadata && session.lastPayload) {
+            // Instant 0ms replay on tab revisit (retainContextWhenHidden: false) or handshake retry
+            const replayPayload = buildReplayPayload();
+            if (replayPayload) {
+              const refreshedMeta: FileMetadata = {
+                ...session.lastMetadata,
+                uiTheme: this.getUiTheme(),
+                uiLanguage: this.getUiLanguage(),
+                resolvedLocale: this.getResolvedLocale(),
+                editMode: session.editMode,
+              };
+              post({ type: 'init', metadata: refreshedMeta, payload: replayPayload });
+              if (session.dirty) post({ type: 'dirtyState', dirty: true });
+            }
+          } else if (session.isLoading) {
+            if (session.lastStatus) post(session.lastStatus);
           } else {
             await loadDocument();
           }
@@ -1839,9 +1942,14 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         case 'setTheme': {
           const nextTheme: UiThemeMode =
             msg.theme === 'light' || msg.theme === 'dark' || msg.theme === 'auto' ? msg.theme : 'auto';
-          await vscode.workspace
-            .getConfiguration('universalViewer')
-            .update('ui.theme', nextTheme, vscode.ConfigurationTarget.Global);
+          await this.context.globalState.update(UI_THEME_STATE_KEY, nextTheme);
+          try {
+            await vscode.workspace
+              .getConfiguration('universalViewer')
+              .update('ui.theme', nextTheme, vscode.ConfigurationTarget.Global);
+          } catch {
+            // Fallback already persisted in globalState (handles hot extension update before full window reload)
+          }
           for (const activeSession of this.sessions.values()) {
             if (!activeSession.disposed) {
               if (activeSession.lastMetadata) {
@@ -1860,9 +1968,14 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           const nextLang: UiLanguageMode =
             msg.language === 'en' || msg.language === 'vi' || msg.language === 'auto' ? msg.language : 'auto';
           const resolvedLocale = resolveUiLocale(nextLang, vscode.env.language);
-          await vscode.workspace
-            .getConfiguration('universalViewer')
-            .update('ui.language', nextLang, vscode.ConfigurationTarget.Global);
+          await this.context.globalState.update(UI_LANG_STATE_KEY, nextLang);
+          try {
+            await vscode.workspace
+              .getConfiguration('universalViewer')
+              .update('ui.language', nextLang, vscode.ConfigurationTarget.Global);
+          } catch {
+            // Fallback already persisted in globalState (handles hot extension update before full window reload)
+          }
           for (const activeSession of this.sessions.values()) {
             if (!activeSession.disposed) {
               if (activeSession.lastMetadata) {
@@ -1936,6 +2049,16 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           break;
         }
       }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        post({
+          type: 'status',
+          state: 'error',
+          message: tHost(this.getResolvedLocale(), 'statusRenderFailed'),
+          detail: message,
+          canOpenAsHex: true,
+        });
+      }
     });
 
     webviewPanel.onDidDispose(async () => {
@@ -1954,7 +2077,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       await chunkedReader.close();
     });
 
-    webviewPanel.webview.html = this.buildWebviewHtml(webviewPanel.webview, currentViewOverride ?? 'hex');
+    webviewPanel.webview.html = this.buildWebviewHtml(webviewPanel.webview, activeCspKind);
   }
 
   private async performSave(session: SessionResources, forceSaveAs: boolean): Promise<void> {
@@ -2145,12 +2268,26 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
   }
 
   private getUiTheme(): UiThemeMode {
-    const val = vscode.workspace.getConfiguration('universalViewer').get<string>('ui.theme', 'auto');
+    const cfg = vscode.workspace.getConfiguration('universalViewer');
+    const inspected = cfg.inspect<string>('ui.theme');
+    const val =
+      inspected?.workspaceFolderValue ??
+      inspected?.workspaceValue ??
+      inspected?.globalValue ??
+      this.context.globalState.get<string>(UI_THEME_STATE_KEY) ??
+      'auto';
     return val === 'light' || val === 'dark' ? val : 'auto';
   }
 
   private getUiLanguage(): UiLanguageMode {
-    const val = vscode.workspace.getConfiguration('universalViewer').get<string>('ui.language', 'auto');
+    const cfg = vscode.workspace.getConfiguration('universalViewer');
+    const inspected = cfg.inspect<string>('ui.language');
+    const val =
+      inspected?.workspaceFolderValue ??
+      inspected?.workspaceValue ??
+      inspected?.globalValue ??
+      this.context.globalState.get<string>(UI_LANG_STATE_KEY) ??
+      'auto';
     return val === 'en' || val === 'vi' ? val : 'auto';
   }
 

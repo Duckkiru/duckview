@@ -54,10 +54,9 @@ export default function MediaViewer({ payload }: Props) {
           </div>
           <div className="ufv-svg-stage">
             <img
-              className="ufv-media-img"
+              className={`ufv-media-img ufv-zoom-${Math.round(zoom * 100)}`}
               src={payload.srcUri}
               alt="Image Preview"
-              style={{ transform: `scale(${zoom})`, transformOrigin: 'center center' }}
             />
           </div>
         </div>
