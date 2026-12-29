@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
 import type { WordPayload } from '../../core/protocol';
-import { getVsCodeApi } from '../vscodeApi';
+import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
 interface Props {
   payload: WordPayload;
@@ -15,6 +15,8 @@ export default function WordViewer({ payload, canEdit }: Props) {
   const [mode, setMode] = useState<'clean' | 'edit' | 'layout'>('clean');
   const layoutHostRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
+  const [lazyDocxBase64, setLazyDocxBase64] = useState<string | undefined>(payload.rawDocxBase64);
+  const [layoutLoading, setLayoutLoading] = useState(false);
   const [layoutError, setLayoutError] = useState<string | null>(null);
 
   const cleanHtml = useMemo(() => {
@@ -29,7 +31,23 @@ export default function WordViewer({ payload, canEdit }: Props) {
 
   useEffect(() => {
     setDraftHtml(cleanHtml);
-  }, [cleanHtml]);
+    setLazyDocxBase64(payload.rawDocxBase64);
+    setLayoutError(null);
+  }, [cleanHtml, payload.rawDocxBase64]);
+
+  useEffect(() => {
+    return onHostMessage((msg) => {
+      if (msg.type === 'docxLayoutBytes') {
+        setLayoutLoading(false);
+        if (msg.base64) {
+          setLazyDocxBase64(msg.base64);
+          setLayoutError(null);
+        } else {
+          setLayoutError(msg.error ?? 'Không tải được dữ liệu Layout gốc.');
+        }
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (mode === 'edit' && editorRef.current && editorRef.current.innerHTML !== draftHtml) {
@@ -39,7 +57,14 @@ export default function WordViewer({ payload, canEdit }: Props) {
 
   useEffect(() => {
     let cancelled = false;
-    if (mode !== 'layout' || !payload.rawDocxBase64 || !layoutHostRef.current) return;
+    if (mode !== 'layout' || !layoutHostRef.current) return;
+
+    if (!lazyDocxBase64) {
+      setLayoutLoading(true);
+      setLayoutError(null);
+      getVsCodeApi().postMessage({ type: 'requestDocxLayout' });
+      return;
+    }
 
     const host = layoutHostRef.current;
     host.innerHTML = '';
@@ -49,7 +74,7 @@ export default function WordViewer({ payload, canEdit }: Props) {
       try {
         const docxPreview = await import('docx-preview');
         if (cancelled) return;
-        const bin = atob(payload.rawDocxBase64!);
+        const bin = atob(lazyDocxBase64);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         await docxPreview.renderAsync(bytes.buffer, host, undefined, {
@@ -69,7 +94,7 @@ export default function WordViewer({ payload, canEdit }: Props) {
       cancelled = true;
       host.innerHTML = '';
     };
-  }, [mode, payload.rawDocxBase64]);
+  }, [mode, lazyDocxBase64]);
 
   const syncEditorToHost = () => {
     if (!editorRef.current) return;
@@ -100,6 +125,8 @@ export default function WordViewer({ payload, canEdit }: Props) {
     syncEditorToHost();
   };
 
+  const canShowLayout = Boolean(payload.hasRawDocx || lazyDocxBase64);
+
   return (
     <div>
       <div className="ufv-sheet-bar">
@@ -118,7 +145,7 @@ export default function WordViewer({ payload, canEdit }: Props) {
               Soạn thảo
             </button>
           )}
-          {payload.rawDocxBase64 && (
+          {canShowLayout && (
             <button
               className={`ufv-seg-btn ${mode === 'layout' ? 'ufv-seg-btn-active' : ''}`}
               onClick={() => setMode('layout')}
@@ -185,6 +212,7 @@ export default function WordViewer({ payload, canEdit }: Props) {
 
       {mode === 'layout' && (
         <div className="ufv-docx-layout-host">
+          {layoutLoading && <div className="ufv-center-state">Đang nạp Layout gốc…</div>}
           {layoutError && <div className="ufv-error-box">Layout preview error: {layoutError}</div>}
           <div ref={layoutHostRef} />
         </div>

@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { MediaPayload } from '../../core/protocol';
-import { onHostMessage } from '../vscodeApi';
+import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
 interface Props {
   payload: MediaPayload;
@@ -61,9 +61,25 @@ export default function MediaViewer({ payload }: Props) {
         </div>
 
         <aside className="ufv-hex-inspector">
-          <h4>Image Info & EXIF</h4>
+          <h4>Image Info &amp; EXIF / XMP</h4>
           <div className="ufv-kv"><span>MIME</span><span>{payload.mimeType}</span></div>
           <div className="ufv-kv"><span>Size</span><span>{payload.fileSize.toLocaleString()} B</span></div>
+          {payload.exif.latitude && payload.exif.longitude && (
+            <div className="ufv-gps-bar">
+              <button
+                className="ufv-btn ufv-btn-primary"
+                onClick={() =>
+                  getVsCodeApi().postMessage({
+                    type: 'copyPlainText',
+                    text: `${payload.exif.latitude}, ${payload.exif.longitude}`,
+                    label: 'Tọa độ GPS',
+                  })
+                }
+              >
+                📋 Copy GPS ({payload.exif.latitude}, {payload.exif.longitude})
+              </button>
+            </div>
+          )}
           {exifEntries.length > 0 ? (
             exifEntries.map(([k, v]) => (
               <div key={k} className="ufv-kv">
@@ -72,7 +88,7 @@ export default function MediaViewer({ payload }: Props) {
               </div>
             ))
           ) : (
-            <p className="ufv-meta-muted">No EXIF metadata found.</p>
+            <p className="ufv-meta-muted">No EXIF / XMP metadata found.</p>
           )}
         </aside>
       </div>

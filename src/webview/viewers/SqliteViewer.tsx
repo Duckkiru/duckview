@@ -149,6 +149,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
   });
 
   const [sqlInput, setSqlInput] = useState('');
+  const [sqlHistory, setSqlHistory] = useState<string[]>([]);
   const [sqlRunning, setSqlRunning] = useState(false);
   const [activeQueryId, setActiveQueryId] = useState<string | null>(null);
   const [sqlResult, setSqlResult] = useState<SqliteSqlData | null>(null);
@@ -435,12 +436,42 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
   };
 
   const runSqlQuery = () => {
-    if (!sqlInput.trim() || sqlRunning) return;
+    const trimmed = sqlInput.trim();
+    if (!trimmed || sqlRunning) return;
+    setSqlHistory((prev) => [trimmed, ...prev.filter((q) => q !== trimmed)].slice(0, 15));
     const qId = `q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     setSqlRunning(true);
     setActiveQueryId(qId);
     setSqlError(null);
     getVsCodeApi().postMessage({ type: 'sqliteRunSql', queryId: qId, sql: sqlInput, maxRows: 500 });
+  };
+
+  const sqlSuggestions = useMemo(() => {
+    const m = sqlInput.match(/([A-Za-z_][A-Za-z0-9_]*)$/);
+    const prefix = (m?.[1] ?? '').toLowerCase();
+    const candidates: Array<{ label: string; kind: 'table' | 'col' | 'kw' }> = [];
+    const seen = new Set<string>();
+    const add = (label: string, kind: 'table' | 'col' | 'kw') => {
+      const k = label.toLowerCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      candidates.push({ label, kind });
+    };
+    for (const t of overview?.tables ?? []) add(t.name, 'table');
+    for (const c of structure?.columns ?? []) add(c.name, 'col');
+    for (const kw of ['SELECT', 'FROM', 'WHERE', 'ORDER BY', 'GROUP BY', 'LIMIT', 'JOIN', 'LEFT JOIN', 'COUNT(*)', 'DISTINCT']) {
+      add(kw, 'kw');
+    }
+    if (!prefix) return candidates.slice(0, 10);
+    return candidates
+      .filter((c) => c.label.toLowerCase().startsWith(prefix) && c.label.toLowerCase() !== prefix)
+      .slice(0, 10);
+  }, [sqlInput, overview?.tables, structure?.columns]);
+
+  const applySqlSuggestion = (token: string) => {
+    const replaced = sqlInput.replace(/([A-Za-z_][A-Za-z0-9_]*)$/, '');
+    const needsSpace = replaced.length > 0 && !/\s|\($/.test(replaced) ? ' ' : '';
+    setSqlInput(`${replaced}${needsSpace}${token} `);
   };
 
   const cancelSqlQuery = () => {
@@ -1071,14 +1102,33 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                 if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                   e.preventDefault();
                   runSqlQuery();
+                } else if (e.key === 'Tab' && sqlSuggestions.length > 0) {
+                  e.preventDefault();
+                  applySqlSuggestion(sqlSuggestions[0].label);
                 }
               }}
               placeholder={
                 canEdit
-                  ? 'Chạy SQL (Ctrl+Enter · tối đa 500 dòng trả về)…'
-                  : 'Chạy SQL chỉ đọc (PRAGMA query_only = ON · Ctrl+Enter)…'
+                  ? 'Chạy SQL (Ctrl+Enter · Tab để chèn gợi ý · tối đa 500 dòng)…'
+                  : 'Chạy SQL chỉ đọc (PRAGMA query_only = ON · Ctrl+Enter · Tab chèn gợi ý)…'
               }
             />
+            {sqlSuggestions.length > 0 && (
+              <div className="ufv-sql-ac-bar">
+                <span className="ufv-meta-muted">Gợi ý (Tab):</span>
+                {sqlSuggestions.map((s) => (
+                  <button
+                    key={`${s.kind}_${s.label}`}
+                    className="ufv-btn ufv-btn-ghost"
+                    onClick={() => applySqlSuggestion(s.label)}
+                    title={s.kind === 'table' ? 'Bảng/View' : s.kind === 'col' ? 'Cột' : 'Từ khóa SQL'}
+                  >
+                    {s.kind === 'table' ? '⊞ ' : s.kind === 'col' ? '◦ ' : ''}
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="ufv-sheet-bar">
               <button className="ufv-btn ufv-btn-primary" onClick={runSqlQuery} disabled={sqlRunning}>
                 {sqlRunning ? 'Đang chạy…' : '▶ Run SQL (Ctrl+Enter)'}
@@ -1087,6 +1137,23 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                 <button className="ufv-btn ufv-btn-danger" onClick={cancelSqlQuery}>
                   ■ Cancel
                 </button>
+              )}
+              {sqlHistory.length > 0 && (
+                <select
+                  className="ufv-select"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) setSqlInput(e.target.value);
+                  }}
+                  title="Lịch sử truy vấn SQL trong phiên"
+                >
+                  <option value="">Lịch sử ({sqlHistory.length})…</option>
+                  {sqlHistory.map((h, i) => (
+                    <option key={i} value={h}>
+                      {h.replace(/\s+/g, ' ').slice(0, 64)}
+                    </option>
+                  ))}
+                </select>
               )}
               <span className="ufv-badge">Cap: 500 dòng</span>
               {sqlResult?.truncated && (

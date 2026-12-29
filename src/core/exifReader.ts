@@ -443,9 +443,38 @@ function parseWebpMetadata(bytes: Uint8Array, out: Record<string, string>): void
   }
 }
 
+function extractXmpFields(bytes: Uint8Array, out: Record<string, string>): void {
+  // Scan bounded header slice (<= 64 KB) for embedded XMP packet safely without XML entity parsing
+  const scanLen = Math.min(bytes.byteLength, 65_536);
+  const latin = Buffer.from(bytes.subarray(0, scanLen)).toString('utf8');
+  const start = latin.indexOf('<x:xmpmeta');
+  if (start === -1) return;
+  const end = latin.indexOf('</x:xmpmeta>', start);
+  const packet = end !== -1 ? latin.slice(start, end + 12) : latin.slice(start, start + 16_384);
+
+  const pickTag = (pattern: RegExp): string | undefined => {
+    const m = packet.match(pattern);
+    const val = m?.[1]?.replace(/<[^>]+>/g, '').trim();
+    return val && val.length > 0 ? val.slice(0, 200) : undefined;
+  };
+
+  const title = pickTag(/<dc:title\b[^>]*>[\s\S]*?<rdf:li\b[^>]*>([\s\S]*?)<\/rdf:li>/i);
+  const creator = pickTag(/<dc:creator\b[^>]*>[\s\S]*?<rdf:li\b[^>]*>([\s\S]*?)<\/rdf:li>/i);
+  const rating = pickTag(/<xmp:Rating>([^<]+)<\/xmp:Rating>/i) ?? pickTag(/\bxmp:Rating="([^"]+)"/i);
+  const tool = pickTag(/<xmp:CreatorTool>([^<]+)<\/xmp:CreatorTool>/i) ?? pickTag(/\bxmp:CreatorTool="([^"]+)"/i);
+  const city = pickTag(/<photoshop:City>([^<]+)<\/photoshop:City>/i) ?? pickTag(/\bphotoshop:City="([^"]+)"/i);
+  const country = pickTag(/<photoshop:Country>([^<]+)<\/photoshop:Country>/i) ?? pickTag(/\bphotoshop:Country="([^"]+)"/i);
+
+  if (title) out.XmpTitle = title;
+  if (creator && !out.Artist) out.XmpCreator = creator;
+  if (rating) out.XmpRating = `${rating}★`;
+  if (tool && !out.Software) out.XmpCreatorTool = tool;
+  if (city || country) out.XmpLocation = [city, country].filter(Boolean).join(', ');
+}
+
 /**
- * Pure zero-dependency image metadata & EXIF/GPS reader replacing `exifr`.
- * Supports JPEG (EXIF + SOF dimensions), PNG (IHDR + eXIf + tEXt), WebP (VP8/VP8L/VP8X + EXIF), and TIFF.
+ * Pure zero-dependency image metadata & EXIF/XMP/GPS reader replacing `exifr`.
+ * Supports JPEG (EXIF + SOF dimensions + XMP), PNG (IHDR + eXIf + tEXt + XMP), WebP (VP8/VP8L/VP8X + EXIF + XMP), and TIFF.
  */
 export function extractImageExif(bytes: Uint8Array): Record<string, string> {
   const out: Record<string, string> = {};
@@ -454,12 +483,14 @@ export function extractImageExif(bytes: Uint8Array): Record<string, string> {
   // JPEG
   if (bytes[0] === 0xff && bytes[1] === 0xd8) {
     parseJpegMetadata(bytes, out);
+    extractXmpFields(bytes, out);
     return out;
   }
 
   // PNG
   if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
     parsePngMetadata(bytes, out);
+    extractXmpFields(bytes, out);
     return out;
   }
 
@@ -476,6 +507,7 @@ export function extractImageExif(bytes: Uint8Array): Record<string, string> {
     bytes[11] === 0x50
   ) {
     parseWebpMetadata(bytes, out);
+    extractXmpFields(bytes, out);
     return out;
   }
 

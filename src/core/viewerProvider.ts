@@ -25,6 +25,7 @@ import { CircuitBreaker } from './circuitBreaker';
 import { buildWebviewCsp, createCspNonce, getCspProfileForViewer } from './csp';
 import { convertDocumentToPdfWithLibreOffice, detectExternalTool } from './externalTools';
 import { createFileAccessor, type FileAccessor, type FileDisposable } from './fileAccessor';
+import { parseEmlBytes } from './emlParser';
 import { detectFileFormat } from './formatDetector';
 import { buildSafeMarkdownExport } from './markdownExporter';
 import { MemoryBudgetManager, type MemoryLease } from './memoryBudgetManager';
@@ -702,9 +703,15 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
 
         let pdfBytes: Uint8Array | undefined;
         let pdfWebviewUri: string | undefined;
-        if (document.uri.scheme === 'file' && stat.size > 25 * 1024 * 1024) {
+        if (document.uri.scheme === 'file') {
+          // Stream directly via webview URI for ALL local PDFs (instant load, no base64 bloat)
           pdfWebviewUri = webviewPanel.webview.asWebviewUri(document.uri).toString();
-          pdfBytes = await chunkedReader.readRange(0, Math.min(stat.size, 2 * 1024 * 1024));
+          if (stat.size <= 25 * 1024 * 1024) {
+            pdfBytes = await accessor.readAll(MAX_FULL_PARSE_BYTES);
+            session.cachedPdfBytes = pdfBytes;
+          } else {
+            pdfBytes = await chunkedReader.readRange(0, Math.min(stat.size, 2 * 1024 * 1024));
+          }
         } else {
           pdfBytes = await accessor.readAll(MAX_FULL_PARSE_BYTES);
           session.cachedPdfBytes = pdfBytes;
@@ -715,7 +722,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           : undefined;
         metadata.sha256Short = sha;
         const payload = createPdfPayload({
-          bytes: pdfBytes,
+          bytes: pdfWebviewUri ? undefined : pdfBytes,
           pdfWebviewUri,
           fileSize: stat.size,
           fileName: accessor.fileName,
@@ -894,20 +901,59 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       }
     };
 
-    const pushSpreadsheetPage = (sheetIdx: number, startRow: number, pageSize: number, reqId = 'sync') => {
+    const pushSpreadsheetPage = (
+      sheetIdx: number,
+      startRow: number,
+      pageSize: number,
+      reqId = 'sync',
+      filterQuery?: string,
+    ) => {
       const wb = session.cachedWorkbook;
       if (!wb) return;
       const safeIdx = Math.max(0, Math.min(wb.sheets.length - 1, sheetIdx));
       const sheet = wb.sheets[safeIdx];
       if (!sheet) return;
-      const start = Math.max(0, Math.min(sheet.rows.length, startRow));
       const count = Math.min(500, Math.max(1, pageSize));
+      const q = filterQuery?.trim().toLowerCase() ?? '';
+
+      if (q) {
+        const matchedIndices: number[] = [];
+        for (let r = 0; r < sheet.rows.length; r++) {
+          const row = sheet.rows[r];
+          if (
+            row?.some(
+              (c) =>
+                c.value.toLowerCase().includes(q) ||
+                (c.formula?.toLowerCase().includes(q) ?? false),
+            )
+          ) {
+            matchedIndices.push(r);
+          }
+        }
+        const start = Math.max(0, Math.min(matchedIndices.length, startRow));
+        const pageIndices = matchedIndices.slice(start, start + count);
+        post({
+          type: 'spreadsheetPage',
+          requestId: reqId,
+          sheetIndex: safeIdx,
+          startRow: start,
+          rows: pageIndices.map((idx) => sheet.rows[idx]),
+          rowIndices: pageIndices,
+          totalRows: sheet.rows.length,
+          filteredRows: matchedIndices.length,
+          sheets: wb.sheets.map((s) => ({ name: s.name, rowCount: s.rows.length, colCount: s.colCount })),
+        });
+        return;
+      }
+
+      const start = Math.max(0, Math.min(sheet.rows.length, startRow));
       post({
         type: 'spreadsheetPage',
         requestId: reqId,
         sheetIndex: safeIdx,
         startRow: start,
         rows: sheet.rows.slice(start, start + count),
+        merges: sheet.merges,
         totalRows: sheet.rows.length,
         sheets: wb.sheets.map((s) => ({ name: s.name, rowCount: s.rows.length, colCount: s.colCount })),
       });
@@ -1018,11 +1064,17 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         }
 
         case 'requestSpreadsheetPage':
-          pushSpreadsheetPage(msg.sheetIndex, msg.startRow, msg.rowCount, msg.requestId);
+          pushSpreadsheetPage(msg.sheetIndex, msg.startRow, msg.rowCount, msg.requestId, msg.filterQuery);
           break;
 
         case 'mutateSpreadsheet': {
-          if (!ensureEditable('Sửa bảng tính') || !session.cachedWorkbook) return;
+          if (!session.cachedWorkbook) return;
+          if (msg.mutation.op === 'recalculate') {
+            const { activeSheetIndex } = applySpreadsheetMutation(session.cachedWorkbook, msg.mutation);
+            pushSpreadsheetPage(activeSheetIndex, msg.viewStartRow, msg.pageSize, 'recalc');
+            break;
+          }
+          if (!ensureEditable('Sửa bảng tính')) return;
           const before = cloneWorkbook(session.cachedWorkbook);
           const { activeSheetIndex } = applySpreadsheetMutation(session.cachedWorkbook, msg.mutation);
           const after = cloneWorkbook(session.cachedWorkbook);
@@ -1039,6 +1091,105 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
             },
           );
           pushSpreadsheetPage(activeSheetIndex, msg.viewStartRow, msg.pageSize, 'mut');
+          break;
+        }
+
+        case 'requestDocxLayout': {
+          try {
+            const bytes = await accessor.readAll(15 * 1024 * 1024);
+            post({ type: 'docxLayoutBytes', base64: Buffer.from(bytes).toString('base64') });
+          } catch (err) {
+            post({
+              type: 'docxLayoutBytes',
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          break;
+        }
+
+        case 'requestEmailAttachment': {
+          try {
+            const bytes = await accessor.readAll(MAX_FULL_PARSE_BYTES);
+            const parsed = parseEmlBytes(bytes);
+            const att = parsed.attachments[msg.index];
+            if (!att) return;
+
+            if (msg.mode === 'save') {
+              const safeName = basename(att.filename || 'attachment.bin').replace(/[<>:"/\\|?*]/g, '_');
+              const defaultDir = document.uri.scheme === 'file' ? dirname(document.uri.fsPath) : '';
+              const dest = await vscode.window.showSaveDialog({
+                defaultUri: defaultDir ? vscode.Uri.file(join(defaultDir, safeName)) : undefined,
+                saveLabel: 'Lưu đính kèm',
+              });
+              if (dest) {
+                await atomicWriteBytes(dest, att.content, {
+                  vfs: vscode.workspace.fs,
+                  onTempCreated: (p) => this.trackTempFile(p),
+                  onTempFinished: (p) => this.untrackTempFile(p),
+                });
+                vscode.window.showInformationMessage(`Đã lưu đính kèm "${safeName}".`);
+              }
+              return;
+            }
+
+            // Preview mode (safe raster image or text <= 256 KB)
+            const imgMimes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+            if (imgMimes.has(att.mimeType) && att.content.byteLength <= 5 * 1024 * 1024) {
+              post({
+                type: 'emailAttachmentPreview',
+                index: msg.index,
+                filename: att.filename,
+                contentType: 'image',
+                content: `data:${att.mimeType};base64,${Buffer.from(att.content).toString('base64')}`,
+              });
+              return;
+            }
+            const maxLen = 256 * 1024;
+            const truncated = att.content.byteLength > maxLen;
+            const slice = truncated ? att.content.subarray(0, maxLen) : att.content;
+            const isText =
+              att.mimeType.startsWith('text/') ||
+              att.mimeType.includes('json') ||
+              att.mimeType.includes('xml') ||
+              att.mimeType.includes('csv');
+            post({
+              type: 'emailAttachmentPreview',
+              index: msg.index,
+              filename: att.filename,
+              contentType: isText ? 'text' : 'binary',
+              content: isText
+                ? Buffer.from(slice).toString('utf8')
+                : `Binary attachment (${att.mimeType}, ${att.content.byteLength.toLocaleString()} bytes). Bấm ⬇ để lưu xuống đĩa.`,
+              truncated,
+            });
+          } catch (err) {
+            vscode.window.showErrorMessage(`Không mở được đính kèm: ${err instanceof Error ? err.message : String(err)}`);
+          }
+          break;
+        }
+
+        case 'saveErdSvg': {
+          const defaultDir = document.uri.scheme === 'file' ? dirname(document.uri.fsPath) : '';
+          const safeName = basename(msg.suggestedName || 'database-erd.svg').replace(/[<>:"/\\|?*]/g, '_');
+          const dest = await vscode.window.showSaveDialog({
+            defaultUri: defaultDir ? vscode.Uri.file(join(defaultDir, safeName)) : undefined,
+            filters: { 'SVG Vector Image': ['svg'] },
+            saveLabel: 'Xuất sơ đồ ERD',
+          });
+          if (dest) {
+            await atomicWriteBytes(dest, new Uint8Array(Buffer.from(msg.svg, 'utf8')), {
+              vfs: vscode.workspace.fs,
+              onTempCreated: (p) => this.trackTempFile(p),
+              onTempFinished: (p) => this.untrackTempFile(p),
+            });
+            vscode.window.showInformationMessage(`Đã xuất sơ đồ ERD tới ${basename(dest.fsPath || dest.path)}.`);
+          }
+          break;
+        }
+
+        case 'copyPlainText': {
+          await vscode.env.clipboard.writeText(msg.text);
+          vscode.window.showInformationMessage(`Đã copy ${msg.label ?? 'nội dung'} vào clipboard.`);
           break;
         }
 

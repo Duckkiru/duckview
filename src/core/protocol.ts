@@ -72,12 +72,22 @@ export interface SpreadsheetSheetSummary {
   colCount: number;
 }
 
+export interface SpreadsheetMergeRange {
+  sRow: number;
+  sCol: number;
+  eRow: number;
+  eCol: number;
+}
+
 export interface SpreadsheetPayload {
   kind: 'spreadsheet';
   sheets: SpreadsheetSheetSummary[];
   activeSheetIndex: number;
   rows: SpreadsheetCell[][];
+  rowIndices?: number[];
+  merges?: SpreadsheetMergeRange[];
   totalRows: number;
+  filteredRows?: number;
   startRow: number;
   encoding?: string;
   warnings: string[];
@@ -88,6 +98,7 @@ export interface WordPayload {
   kind: 'word';
   sanitizedHtml: string;
   rawDocxBase64?: string;
+  hasRawDocx?: boolean;
   hasRemoteResources: boolean;
   remoteUrlsBlocked: string[];
   warnings: string[];
@@ -651,13 +662,16 @@ export type SpreadsheetMutation =
   | { op: 'renameSheet'; sheetIndex: number; name: string }
   | { op: 'deleteSheet'; sheetIndex: number }
   | { op: 'sortCol'; sheetIndex: number; col: number; asc: boolean }
-  | { op: 'replaceAll'; sheetIndex: number; find: string; replace: string };
+  | { op: 'replaceAll'; sheetIndex: number; find: string; replace: string }
+  | { op: 'recalculate'; sheetIndex: number };
 
 export type HostToWebviewMessage =
   | { type: 'init'; metadata: FileMetadata; payload: ViewerPayload }
   | { type: 'status'; state: 'loading' | 'queued' | 'error' | 'blocked'; message: string; detail?: string; canOpenAsHex?: boolean }
   | { type: 'hexChunk'; requestId: string; chunk: HexChunkData }
-  | { type: 'spreadsheetPage'; requestId: string; sheetIndex: number; startRow: number; rows: SpreadsheetCell[][]; totalRows: number; sheets?: SpreadsheetSheetSummary[] }
+  | { type: 'spreadsheetPage'; requestId: string; sheetIndex: number; startRow: number; rows: SpreadsheetCell[][]; rowIndices?: number[]; merges?: SpreadsheetMergeRange[]; totalRows: number; filteredRows?: number; sheets?: SpreadsheetSheetSummary[] }
+  | { type: 'docxLayoutBytes'; base64?: string; error?: string }
+  | { type: 'emailAttachmentPreview'; index: number; filename: string; contentType: 'text' | 'image' | 'binary'; content: string; truncated?: boolean }
   | { type: 'archiveFilePreview'; requestId: string; entryPath: string; contentType: 'text' | 'image' | 'binary'; content: string; truncated?: boolean; passwordRequired?: boolean; wrongPassword?: boolean }
   | { type: 'archiveUpdated'; entries: ArchiveEntryInfo[]; totalCompressed: number; totalUncompressed: number }
   | { type: 'saved'; message: string; savedPath?: string }
@@ -681,8 +695,12 @@ export type WebviewToHostMessage =
   | { type: 'ready' }
   | { type: 'requestReload'; forceEncoding?: string; switchView?: ViewerKind }
   | { type: 'requestHexChunk'; requestId: string; offset: number; length: number }
-  | { type: 'requestSpreadsheetPage'; requestId: string; sheetIndex: number; startRow: number; rowCount: number }
+  | { type: 'requestSpreadsheetPage'; requestId: string; sheetIndex: number; startRow: number; rowCount: number; filterQuery?: string }
   | { type: 'mutateSpreadsheet'; mutation: SpreadsheetMutation; viewStartRow: number; pageSize: number }
+  | { type: 'requestDocxLayout' }
+  | { type: 'requestEmailAttachment'; index: number; mode: 'preview' | 'save' }
+  | { type: 'saveErdSvg'; svg: string; suggestedName: string }
+  | { type: 'copyPlainText'; text: string; label?: string }
   | { type: 'updateWordHtml'; html: string }
   | { type: 'updatePresentationSlides'; slides: PresentationSlide[] }
   | { type: 'pdfEdit'; op: 'rotate' | 'delete' | 'move' | 'annotate' | 'extract'; pageIndex: number; deltaDegrees?: 90 | -90 | 180; toIndex?: number; text?: string }

@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   SpreadsheetCell,
+  SpreadsheetMergeRange,
   SpreadsheetMutation,
   SpreadsheetPayload,
   SpreadsheetSheetSummary,
@@ -21,24 +22,38 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
   const [sheets, setSheets] = useState<SpreadsheetSheetSummary[]>(payload.sheets);
   const [activeSheet, setActiveSheet] = useState(payload.activeSheetIndex);
   const [rows, setRows] = useState<SpreadsheetCell[][]>(payload.rows);
+  const [rowIndices, setRowIndices] = useState<number[] | undefined>(payload.rowIndices);
+  const [merges, setMerges] = useState<SpreadsheetMergeRange[] | undefined>(payload.merges);
   const [startRow, setStartRow] = useState(payload.startRow);
   const [totalRows, setTotalRows] = useState(payload.totalRows);
+  const [filteredRows, setFilteredRows] = useState<number | undefined>(payload.filteredRows);
+
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<{ row: number; col: number }>({ row: 0, col: 0 });
   const [editing, setEditing] = useState(false);
   const [formulaInput, setFormulaInput] = useState('');
+  const [wrapText, setWrapText] = useState(false);
+  const [colWidths, setColWidths] = useState<Record<number, number>>({});
   const [showReplace, setShowReplace] = useState(false);
   const [findText, setFindText] = useState('');
   const [replaceText, setReplaceText] = useState('');
+
+  const tableWrapRef = useRef<HTMLDivElement | null>(null);
+  const resizeRef = useRef<{ col: number; startX: number; startW: number } | null>(null);
+  const filterTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setSheets(payload.sheets);
     setActiveSheet(payload.activeSheetIndex);
     setRows(payload.rows);
+    setRowIndices(payload.rowIndices);
+    setMerges(payload.merges);
     setStartRow(payload.startRow);
     setTotalRows(payload.totalRows);
+    setFilteredRows(payload.filteredRows);
     setSelected({ row: 0, col: 0 });
     setEditing(false);
+    setQuery('');
   }, [payload]);
 
   useEffect(() => {
@@ -48,14 +63,42 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
         setActiveSheet(msg.sheetIndex);
         setStartRow(msg.startRow);
         setRows(msg.rows);
+        setRowIndices(msg.rowIndices);
+        setMerges(msg.merges);
         setTotalRows(msg.totalRows);
+        setFilteredRows(msg.filteredRows);
       }
     });
   }, []);
 
-  const currentLocalRow = selected.row - startRow;
-  const currentCell =
-    currentLocalRow >= 0 && currentLocalRow < rows.length ? rows[currentLocalRow]?.[selected.col] : undefined;
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const r = resizeRef.current;
+      if (!r) return;
+      const next = Math.max(56, Math.min(640, Math.round(r.startW + (e.clientX - r.startX))));
+      setColWidths((prev) => ({ ...prev, [r.col]: next }));
+    };
+    const onUp = () => {
+      resizeRef.current = null;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, []);
+
+  const displayedRows = useMemo(
+    () => rows.map((r, idx) => ({ r, absRow: rowIndices ? (rowIndices[idx] ?? startRow + idx) : startRow + idx })),
+    [rows, rowIndices, startRow],
+  );
+
+  const selectedEntry = useMemo(
+    () => displayedRows.find((d) => d.absRow === selected.row),
+    [displayedRows, selected.row],
+  );
+  const currentCell = selectedEntry?.r[selected.col];
 
   useEffect(() => {
     if (!editing) {
@@ -63,7 +106,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
     }
   }, [selected.row, selected.col, currentCell?.value, currentCell?.formula, editing]);
 
-  const requestPage = (sheetIdx: number, nextStart: number) => {
+  const requestPage = (sheetIdx: number, nextStart: number, nextFilter = query) => {
     setEditing(false);
     getVsCodeApi().postMessage({
       type: 'requestSpreadsheetPage',
@@ -71,11 +114,20 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
       sheetIndex: sheetIdx,
       startRow: nextStart,
       rowCount: PAGE_SIZE,
+      filterQuery: nextFilter.trim() || undefined,
     });
   };
 
+  const handleFilterChange = (val: string) => {
+    setQuery(val);
+    if (filterTimerRef.current !== null) window.clearTimeout(filterTimerRef.current);
+    filterTimerRef.current = window.setTimeout(() => {
+      requestPage(activeSheet, 0, val);
+    }, 120);
+  };
+
   const mutate = (mutation: SpreadsheetMutation) => {
-    if (!canEdit) return;
+    if (!canEdit && mutation.op !== 'recalculate') return;
     getVsCodeApi().postMessage({
       type: 'mutateSpreadsheet',
       mutation,
@@ -99,18 +151,69 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
 
   const sheetSummary = sheets[activeSheet];
   const colCount = Math.max(1, sheetSummary?.colCount ?? 1);
-  const q = query.trim().toLowerCase();
-  const visibleRows = q
-    ? rows
-        .map((r, idx) => ({ r, absRow: startRow + idx }))
-        .filter(({ r }) =>
-          r.some((c) => c.value.toLowerCase().includes(q) || (c.formula?.toLowerCase().includes(q) ?? false)),
-        )
-    : rows.map((r, idx) => ({ r, absRow: startRow + idx }));
+
+  // Merge lookup maps (disabled when filtering rows out of order)
+  const { mergeOriginMap, mergeHiddenSet } = useMemo(() => {
+    const origins = new Map<string, { rowSpan: number; colSpan: number }>();
+    const hidden = new Set<string>();
+    if (!merges || query.trim()) return { mergeOriginMap: origins, mergeHiddenSet: hidden };
+    const pageEnd = startRow + rows.length - 1;
+    for (const m of merges) {
+      if (m.eRow < startRow || m.sRow > pageEnd) continue;
+      const clampedEndRow = Math.min(m.eRow, pageEnd);
+      const clampedStartRow = Math.max(m.sRow, startRow);
+      origins.set(`${clampedStartRow}:${m.sCol}`, {
+        rowSpan: clampedEndRow - clampedStartRow + 1,
+        colSpan: m.eCol - m.sCol + 1,
+      });
+      for (let r = clampedStartRow; r <= clampedEndRow; r++) {
+        for (let c = m.sCol; c <= m.eCol; c++) {
+          if (r === clampedStartRow && c === m.sCol) continue;
+          hidden.add(`${r}:${c}`);
+        }
+      }
+    }
+    return { mergeOriginMap: origins, mergeHiddenSet: hidden };
+  }, [merges, query, startRow, rows.length]);
+
+  const handleGridKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (editing || displayedRows.length === 0) return;
+    const curPos = Math.max(0, displayedRows.findIndex((d) => d.absRow === selected.row));
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+      const val = currentCell?.value ?? '';
+      if (val) {
+        e.preventDefault();
+        getVsCodeApi().postMessage({ type: 'copyPlainText', text: val, label: `${colIndexToLetter(selected.col)}${selected.row + 1}` });
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowDown' || (e.key === 'Enter' && !e.shiftKey)) {
+      e.preventDefault();
+      const next = displayedRows[Math.min(displayedRows.length - 1, curPos + 1)];
+      if (next) setSelected({ row: next.absRow, col: selected.col });
+    } else if (e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey)) {
+      e.preventDefault();
+      const prev = displayedRows[Math.max(0, curPos - 1)];
+      if (prev) setSelected({ row: prev.absRow, col: selected.col });
+    } else if (e.key === 'ArrowRight' || (e.key === 'Tab' && !e.shiftKey)) {
+      e.preventDefault();
+      setSelected({ row: selected.row, col: Math.min(colCount - 1, selected.col + 1) });
+    } else if (e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey)) {
+      e.preventDefault();
+      setSelected({ row: selected.row, col: Math.max(0, selected.col - 1) });
+    } else if (e.key === 'F2' && canEdit) {
+      e.preventDefault();
+      setFormulaInput(currentCell?.formula ? `=${currentCell.formula}` : currentCell?.value ?? '');
+      setEditing(true);
+    }
+  };
+
+  const effectiveTotal = filteredRows !== undefined ? filteredRows : totalRows;
 
   return (
     <div className="ufv-sheet-root">
-      {/* Compact single-line Formula + Action Bar */}
       <div className="ufv-formula-bar">
         <span className="ufv-cell-ref">
           {colIndexToLetter(selected.col)}
@@ -121,7 +224,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           className="ufv-input ufv-formula-input"
           readOnly={!canEdit}
           value={formulaInput}
-          placeholder={canEdit ? 'Giá trị ô hoặc =CÔNG_THỨC (Enter để lưu)' : 'Read-only'}
+          placeholder={canEdit ? 'Giá trị ô hoặc =SUM(A1:A10) (Enter để lưu)' : 'Chỉ xem'}
           onChange={(e) => {
             setEditing(true);
             setFormulaInput(e.target.value);
@@ -139,10 +242,26 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
 
         <input
           className="ufv-input ufv-search-input"
-          placeholder="Lọc nhanh…"
+          placeholder="Lọc toàn sheet…"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => handleFilterChange(e.target.value)}
         />
+
+        <button
+          className={`ufv-btn ufv-btn-ghost ${wrapText ? 'ufv-btn-active' : ''}`}
+          title="Bật/tắt xuống dòng trong ô (Wrap text)"
+          onClick={() => setWrapText((w) => !w)}
+        >
+          ↵ Wrap
+        </button>
+
+        <button
+          className="ufv-btn ufv-btn-ghost"
+          title="Tính lại toàn bộ công thức trong bảng tính"
+          onClick={() => mutate({ op: 'recalculate', sheetIndex: activeSheet })}
+        >
+          ƒx Tính
+        </button>
 
         {canEdit && (
           <>
@@ -231,33 +350,70 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
         </div>
       )}
 
-      {/* Full-height sleek data grid */}
-      <div className="ufv-table-wrap">
-        <table className="ufv-table">
+      <div
+        ref={tableWrapRef}
+        className="ufv-table-wrap"
+        tabIndex={0}
+        onKeyDown={handleGridKeyDown}
+      >
+        <table className={`ufv-table ${wrapText ? 'ufv-table-wrap-text' : ''}`}>
+          <colgroup>
+            <col width={44} />
+            {Array.from({ length: colCount }, (_, c) => (
+              <col key={c} width={colWidths[c]} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
               <th className="ufv-row-num">#</th>
               {Array.from({ length: colCount }, (_, c) => (
-                <th key={c}>{colIndexToLetter(c)}</th>
+                <th key={c} className="ufv-col-th">
+                  <span>{colIndexToLetter(c)}</span>
+                  <span
+                    className="ufv-col-resizer"
+                    title="Kéo để đổi độ rộng cột (double-click để đặt lại)"
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      setColWidths((prev) => {
+                        const next = { ...prev };
+                        delete next[c];
+                        return next;
+                      });
+                    }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      const th = e.currentTarget.parentElement;
+                      const startW = colWidths[c] ?? th?.getBoundingClientRect().width ?? 140;
+                      resizeRef.current = { col: c, startX: e.clientX, startW };
+                    }}
+                  />
+                </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {visibleRows.map(({ r, absRow }) => (
+            {displayedRows.map(({ r, absRow }) => (
               <tr key={absRow} className={absRow === 0 ? 'ufv-row-header' : ''}>
                 <td className="ufv-row-num">{absRow + 1}</td>
                 {Array.from({ length: colCount }, (_, c) => {
+                  const key = `${absRow}:${c}`;
+                  if (mergeHiddenSet.has(key)) return null;
+                  const span = mergeOriginMap.get(key);
                   const cell = r[c];
                   const isSel = selected.row === absRow && selected.col === c;
                   const isNum = cell?.type === 'number';
+                  const isFormula = Boolean(cell?.formula);
                   return (
                     <td
                       key={c}
-                      className={`${isSel ? 'ufv-cell-selected' : ''} ${isNum ? 'ufv-cell-num' : ''}`}
-                      title={cell?.formula ? `Formula: =${cell.formula}` : cell?.value ?? ''}
+                      rowSpan={span?.rowSpan}
+                      colSpan={span?.colSpan}
+                      className={`${isSel ? 'ufv-cell-selected' : ''} ${isNum ? 'ufv-cell-num' : ''} ${isFormula ? 'ufv-cell-formula' : ''}`}
+                      title={cell?.formula ? `=${cell.formula} → ${cell.value}` : cell?.value ?? ''}
                       onClick={() => {
                         setSelected({ row: absRow, col: c });
                         setEditing(false);
+                        tableWrapRef.current?.focus({ preventScroll: true });
                       }}
                       onDoubleClick={() => {
                         if (!canEdit) return;
@@ -290,7 +446,6 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
         </table>
       </div>
 
-      {/* Bottom Excel-style Sheet Tab Bar + Compact Pagination */}
       <footer className="ufv-sheet-footer">
         <div className="ufv-sheet-tabs">
           {canEdit && (
@@ -309,7 +464,10 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
             <button
               key={`${s.name}-${idx}`}
               className={`ufv-sheet-tab ${idx === activeSheet ? 'ufv-sheet-tab-active' : ''}`}
-              onClick={() => requestPage(idx, 0)}
+              onClick={() => {
+                setQuery('');
+                requestPage(idx, 0, '');
+              }}
               onDoubleClick={() => {
                 if (!canEdit) return;
                 const name = window.prompt('Đổi tên sheet:', s.name);
@@ -338,7 +496,9 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
 
         <div className="ufv-sheet-pager">
           <span className="ufv-meta-muted">
-            {totalRows === 0 ? 0 : startRow + 1}–{Math.min(totalRows, startRow + rows.length)} / {totalRows} dòng
+            {filteredRows !== undefined
+              ? `Khớp ${filteredRows} / ${totalRows} dòng`
+              : `${effectiveTotal === 0 ? 0 : startRow + 1}–${Math.min(effectiveTotal, startRow + rows.length)} / ${effectiveTotal} dòng`}
           </span>
           <button
             className="ufv-btn ufv-btn-ghost"
@@ -350,7 +510,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           </button>
           <button
             className="ufv-btn ufv-btn-ghost"
-            disabled={startRow + PAGE_SIZE >= totalRows}
+            disabled={startRow + PAGE_SIZE >= effectiveTotal}
             title={`Trang sau (${PAGE_SIZE} dòng)`}
             onClick={() => requestPage(activeSheet, startRow + PAGE_SIZE)}
           >

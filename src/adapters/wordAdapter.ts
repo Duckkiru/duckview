@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import mammoth from 'mammoth';
+import { convertDocxToHtmlNative } from './docxNativeParser';
 import { safeUnzipEntries, DEFAULT_ARCHIVE_LIMITS, type ArchiveGuardLimits } from '../core/archiveGuard';
 import { detectAndDecodeBuffer } from '../core/encodingDetector';
 import { buildSafeMarkdownExport, escapeUntrustedMarkdownText } from '../core/markdownExporter';
@@ -128,27 +128,21 @@ export async function parseDocxToPayload(
 ): Promise<WordPayload> {
   // 1. Archive bomb check (2 layers)
   const { files } = safeUnzipEntries(bytes, archiveLimits);
-  // 2. Mandatory XML guard across all OOXML XML parts BEFORE mammoth touches the archive
+  // 2. Mandatory XML guard across all OOXML XML parts
   validatePackageXmlEntries(files);
 
   const warnings: string[] = [];
-  const docXml = files['word/document.xml'];
-  const hiddenSegments = docXml ? detectDocxHiddenText(docXml) : [];
+  // 3. Convert to rich semantic HTML via native OOXML parser (single-pass + hidden text detection)
+  const native = convertDocxToHtmlNative(files);
+  const hiddenSegments = native.hiddenSegments;
+  warnings.push(...native.warnings);
   if (hiddenSegments.length > 0) {
     warnings.push(
       `Detected ${hiddenSegments.length} hidden text run(s) (w:vanish / white text / <=1pt). Isolated in Markdown export.`,
     );
   }
 
-  // 3. Convert to clean HTML via mammoth
-  const result = await mammoth.convertToHtml({ buffer: Buffer.from(bytes) });
-  for (const m of result.messages) {
-    if (m.type === 'warning') {
-      warnings.push(m.message);
-    }
-  }
-
-  const sanitized = sanitizeUntrustedHtml(result.value, { allowRemoteResources: false });
+  const sanitized = sanitizeUntrustedHtml(native.html, { allowRemoteResources: false });
   if (sanitized.blockedRemoteUrls.length > 0) {
     warnings.push(`Blocked ${sanitized.blockedRemoteUrls.length} remote URL(s) to prevent tracking pixels.`);
   }
@@ -171,13 +165,13 @@ export async function parseDocxToPayload(
     includeHidden: false,
   });
 
-  // Pass base64 only for reasonably sized files (<= 15 MB) so Webview can offer docx-preview layout toggle
-  const rawDocxBase64 = bytes.byteLength <= 15 * 1024 * 1024 ? Buffer.from(bytes).toString('base64') : undefined;
+  // Lazy-load rawDocxBase64 on demand via Host when user clicks "Layout gốc" (saves RAM!)
+  const hasRawDocx = bytes.byteLength <= 15 * 1024 * 1024;
 
   return {
     kind: 'word',
     sanitizedHtml: sanitized.html,
-    rawDocxBase64,
+    hasRawDocx,
     hasRemoteResources: sanitized.blockedRemoteUrls.length > 0,
     remoteUrlsBlocked: sanitized.blockedRemoteUrls,
     warnings,

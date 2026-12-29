@@ -8,7 +8,13 @@ import {
 } from '../core/archiveGuard';
 import { detectAndDecodeBuffer } from '../core/encodingDetector';
 import { buildSafeMarkdownExport, escapeMarkdownTableCell } from '../core/markdownExporter';
-import type { SpreadsheetCell, SpreadsheetPayload, SpreadsheetSheetSummary } from '../core/protocol';
+import { extractStylesInfo, formatExcelNumber, type ParsedStylesInfo } from '../core/numberFormat';
+import type {
+  SpreadsheetCell,
+  SpreadsheetMergeRange,
+  SpreadsheetPayload,
+  SpreadsheetSheetSummary,
+} from '../core/protocol';
 import { parseSafeXmlBytes, validatePackageXmlEntries } from '../core/safeXmlLoader';
 import {
   DEFAULT_SPREADSHEET_LIMITS,
@@ -22,6 +28,7 @@ export interface ParsedSheetData {
   name: string;
   rows: SpreadsheetCell[][];
   colCount: number;
+  merges?: SpreadsheetMergeRange[];
 }
 
 export interface ParsedWorkbook {
@@ -131,6 +138,18 @@ export function parseXlsxWorkbook(
     }
   }
 
+  // 1b. Parse styles.xml for date / number / percentage / currency formatting
+  let stylesInfo: ParsedStylesInfo | undefined;
+  const stylesBytes = files['xl/styles.xml'];
+  if (stylesBytes) {
+    try {
+      const { parsed } = parseSafeXmlBytes<Record<string, unknown>>(stylesBytes);
+      stylesInfo = extractStylesInfo(parsed);
+    } catch {
+      stylesInfo = undefined;
+    }
+  }
+
   // 2. Map relationship IDs -> worksheet paths
   const relMap = new Map<string, string>();
   const relsBytes = files['xl/_rels/workbook.xml.rels'];
@@ -183,13 +202,20 @@ export function parseXlsxWorkbook(
       };
     }>(sheetBytes);
 
-    // Guard against merged cell span bombs
+    // Guard against merged cell span bombs & preserve safe merge ranges for rendering
+    const merges: SpreadsheetMergeRange[] = [];
     for (const mc of asArray(parsed.worksheet?.mergeCells?.mergeCell)) {
       const ref = (mc as Record<string, string>)['@_ref'];
       if (ref) {
         const coords = parseCellRange(ref);
         if (coords) {
           assertSafeMergeSpan(coords[0], coords[1], coords[2], coords[3], sheetLimits.maxMergedCellSpan);
+          merges.push({
+            sRow: coords[0] - 1,
+            sCol: coords[1],
+            eRow: coords[2] - 1,
+            eCol: coords[3],
+          });
         }
       }
     }
@@ -223,6 +249,8 @@ export function parseXlsxWorkbook(
         }
 
         const cellTypeAttr = typeof cellObj['@_t'] === 'string' ? cellObj['@_t'] : '';
+        const styleIdx =
+          cellObj['@_s'] !== undefined ? parseInt(String(cellObj['@_s']), 10) : undefined;
         const formulaText = cellObj.f !== undefined ? extractTextFromNode(cellObj.f) : undefined;
         const rawV = cellObj.v !== undefined ? extractTextFromNode(cellObj.v) : '';
 
@@ -243,8 +271,15 @@ export function parseXlsxWorkbook(
           displayValue = rawV;
           resolvedType = formulaText ? 'formula' : 'string';
         } else if (rawV !== '') {
-          displayValue = rawV;
-          resolvedType = formulaText ? 'formula' : 'number';
+          const numVal = Number(rawV);
+          if (Number.isFinite(numVal) && styleIdx !== undefined && stylesInfo) {
+            const fmt = formatExcelNumber(numVal, styleIdx, stylesInfo);
+            displayValue = fmt.text;
+            resolvedType = formulaText ? 'formula' : fmt.isDate ? 'date' : 'number';
+          } else {
+            displayValue = rawV;
+            resolvedType = formulaText ? 'formula' : 'number';
+          }
         } else if (formulaText) {
           displayValue = `=${formulaText}`;
           resolvedType = 'formula';
@@ -263,7 +298,12 @@ export function parseXlsxWorkbook(
       rows.push(rowCells);
     }
 
-    sheets.push({ name: target.name, rows, colCount: maxColCount });
+    sheets.push({
+      name: target.name,
+      rows,
+      colCount: maxColCount,
+      merges: merges.length > 0 ? merges : undefined,
+    });
   }
 
   return { sheets, warnings };
@@ -506,6 +546,7 @@ export function createSpreadsheetPayload(
     sheets,
     activeSheetIndex: 0,
     rows: firstSheet ? firstSheet.rows.slice(0, initialPageSize) : [],
+    merges: firstSheet?.merges,
     totalRows: firstSheet ? firstSheet.rows.length : 0,
     startRow: 0,
     encoding: workbook.encoding,

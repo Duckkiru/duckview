@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
+import { evaluateFormula, recalculateWorkbookFormulas } from '../core/formulaEngine';
 import type { SpreadsheetCell, SpreadsheetMutation } from '../core/protocol';
 import { truncateCellText } from '../core/spreadsheetGuard';
 import type { ParsedSheetData, ParsedWorkbook } from './spreadsheetAdapter';
@@ -35,6 +36,7 @@ export function cloneWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
     sheets: wb.sheets.map((s) => ({
       name: s.name,
       colCount: s.colCount,
+      merges: s.merges ? s.merges.map((m) => ({ ...m })) : undefined,
       rows: s.rows.map((r) => r.map((c) => ({ ...c }))),
     })),
   };
@@ -69,8 +71,19 @@ export function applySpreadsheetMutation(
       while (row.length <= mut.col) row.push(emptyCell());
       const val = mut.value;
       const formula = mut.formula ?? (val.startsWith('=') ? val.slice(1) : undefined);
-      row[mut.col] = makeEditedCell(val, formula, maxDisplayChars);
+      if (formula) {
+        const computed = evaluateFormula(formula, workbook, mut.sheetIndex);
+        row[mut.col] = makeEditedCell(computed, formula, maxDisplayChars);
+      } else {
+        row[mut.col] = makeEditedCell(val, undefined, maxDisplayChars);
+      }
       sheet.colCount = Math.max(sheet.colCount, mut.col + 1);
+      recalculateWorkbookFormulas(workbook, maxDisplayChars);
+      break;
+    }
+
+    case 'recalculate': {
+      recalculateWorkbookFormulas(workbook, maxDisplayChars);
       break;
     }
 

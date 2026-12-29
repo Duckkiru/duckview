@@ -2,6 +2,7 @@
 // All Rights Reserved.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { getVsCodeApi } from '../vscodeApi';
 import {
   ERD_HEADER_HEIGHT,
   ERD_MAX_VISIBLE_COLS,
@@ -17,6 +18,14 @@ interface Props {
   onSelectTable?: (tableName: string) => void;
 }
 
+function escapeXmlAttr(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 export default function ErdDesigner({ graph, onSelectTable }: Props) {
   const initialLayout = useMemo(() => computeErdLayout(graph), [graph]);
   const [nodes, setNodes] = useState<ErdNodeLayout[]>(initialLayout.nodes);
@@ -24,6 +33,7 @@ export default function ErdDesigner({ graph, onSelectTable }: Props) {
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [search, setSearch] = useState('');
   const [selectedTable, setSelectedTable] = useState<string | null>(null);
+  const [viewportSize, setViewportSize] = useState({ w: 900, h: 600 });
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<
     | { mode: 'node'; name: string; startX: number; startY: number; origX: number; origY: number }
@@ -36,6 +46,23 @@ export default function ErdDesigner({ graph, onSelectTable }: Props) {
     setPan({ x: 0, y: 0 });
     setZoom(initialLayout.nodes.length > 24 ? 0.65 : initialLayout.nodes.length > 10 ? 0.85 : 1);
   }, [initialLayout]);
+
+  useEffect(() => {
+    const updateSize = () => {
+      const rect = svgRef.current?.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        setViewportSize({ w: rect.width, h: rect.height });
+      }
+    };
+    updateSize();
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
+
+  const sortedTableNames = useMemo(
+    () => [...graph.tables].map((t) => t.name).sort((a, b) => a.localeCompare(b)),
+    [graph.tables],
+  );
 
   const nodeMap = useMemo(() => {
     const m = new Map<string, ErdNodeLayout>();
@@ -104,6 +131,31 @@ export default function ErdDesigner({ graph, onSelectTable }: Props) {
     setPan({ x: 0, y: 0 });
   };
 
+  const fitToScreen = () => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    const vw = rect?.width || viewportSize.w;
+    const vh = rect?.height || viewportSize.h;
+    if (nodes.length === 0) return;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = 0;
+    let maxY = 0;
+    for (const n of nodes) {
+      minX = Math.min(minX, n.x);
+      minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + n.width);
+      maxY = Math.max(maxY, n.y + n.height);
+    }
+    const contentW = Math.max(100, maxX - minX + 64);
+    const contentH = Math.max(100, maxY - minY + 64);
+    const nextZoom = Math.max(0.2, Math.min(1.5, Number(Math.min(vw / contentW, vh / contentH).toFixed(2))));
+    setZoom(nextZoom);
+    setPan({
+      x: Math.round((vw - (maxX - minX) * nextZoom) / 2 - minX * nextZoom),
+      y: Math.round((vh - (maxY - minY) * nextZoom) / 2 - minY * nextZoom),
+    });
+  };
+
   const focusTable = (name: string) => {
     setSelectedTable(name);
     const n = nodeMap.get(name.toLowerCase());
@@ -115,6 +167,51 @@ export default function ErdDesigner({ graph, onSelectTable }: Props) {
     });
   };
 
+  const exportErdSvg = () => {
+    const edgeSvg = graph.edges
+      .map((edge) => {
+        const fromNode = nodeMap.get(edge.fromTable.toLowerCase());
+        const toNode = nodeMap.get(edge.toTable.toLowerCase());
+        if (!fromNode || !toNode) return '';
+        const fromTable = tableMap.get(edge.fromTable.toLowerCase());
+        const toTable = tableMap.get(edge.toTable.toLowerCase());
+        const fc = Math.max(0, fromTable?.columns.findIndex((c) => c.name.toLowerCase() === edge.fromColumn.toLowerCase()) ?? 0);
+        const tc = Math.max(0, toTable?.columns.findIndex((c) => c.name.toLowerCase() === edge.toColumn.toLowerCase()) ?? 0);
+        const d = buildErdEdgePath(fromNode, toNode, fc, tc, edge.isSelfRef);
+        return `<path d="${d}" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#arrow)" />`;
+      })
+      .join('\n');
+
+    const nodeSvg = nodes
+      .map((node) => {
+        const table = tableMap.get(node.name.toLowerCase());
+        if (!table) return '';
+        const shown = table.columns.slice(0, ERD_MAX_VISIBLE_COLS);
+        const colsSvg = shown
+          .map((col, idx) => {
+            const y = ERD_HEADER_HEIGHT + idx * ERD_ROW_HEIGHT + 16;
+            const badge = col.isPk && col.isFk ? 'PF' : col.isPk ? 'PK' : col.isFk ? 'FK' : '';
+            const badgeEl = badge
+              ? `<text x="9" y="${y}" font-size="9.5" font-weight="700" fill="${col.isPk ? '#d97706' : '#2563eb'}">${badge}</text>`
+              : '';
+            return `${badgeEl}<text x="${badge ? 30 : 10}" y="${y}" font-size="11" fill="#1e293b">${escapeXmlAttr(col.name.slice(0, 18))}</text><text x="${node.width - 10}" y="${y}" text-anchor="end" font-size="10" fill="#64748b">${escapeXmlAttr((col.type || 'ANY').slice(0, 10))}</text>`;
+          })
+          .join('');
+        return `<g transform="translate(${node.x},${node.y})"><rect width="${node.width}" height="${node.height}" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2" /><rect width="${node.width}" height="${ERD_HEADER_HEIGHT}" rx="7" fill="${table.type === 'view' ? '#e0f2fe' : '#f3e8ff'}" /><text x="10" y="21" font-size="12" font-weight="700" fill="#0f172a">${escapeXmlAttr(table.name)}</text>${colsSvg}</g>`;
+      })
+      .join('\n');
+
+    const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(canvasBounds.w)}" height="${Math.ceil(canvasBounds.h)}" viewBox="0 0 ${Math.ceil(canvasBounds.w)} ${Math.ceil(canvasBounds.h)}" font-family="ui-monospace, Consolas, monospace">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/></marker></defs>
+<rect width="100%" height="100%" fill="#f8fafc" />
+${edgeSvg}
+${nodeSvg}
+</svg>`;
+
+    getVsCodeApi().postMessage({ type: 'saveErdSvg', svg, suggestedName: 'database-erd.svg' });
+  };
+
   if (graph.tables.length === 0) {
     return (
       <div className="ufv-center-state">
@@ -123,12 +220,21 @@ export default function ErdDesigner({ graph, onSelectTable }: Props) {
     );
   }
 
+  // Minimap metrics (180x112 box)
+  const miniW = 180;
+  const miniH = 112;
+  const miniScale = Math.min(miniW / Math.max(1, canvasBounds.w), miniH / Math.max(1, canvasBounds.h));
+  const viewRectX = (-pan.x / zoom) * miniScale;
+  const viewRectY = (-pan.y / zoom) * miniScale;
+  const viewRectW = (viewportSize.w / zoom) * miniScale;
+  const viewRectH = (viewportSize.h / zoom) * miniScale;
+
   return (
     <div className="ufv-erd-root">
       <div className="ufv-sheet-bar">
         <input
           className="ufv-input ufv-search-input"
-          placeholder="Tìm & định vị bảng…"
+          placeholder="Tìm bảng…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => {
@@ -138,8 +244,26 @@ export default function ErdDesigner({ graph, onSelectTable }: Props) {
             }
           }}
         />
+        <select
+          className="ufv-select"
+          value={selectedTable ?? ''}
+          onChange={(e) => {
+            if (e.target.value) focusTable(e.target.value);
+          }}
+          title="Nhảy nhanh tới bảng"
+        >
+          <option value="">Nhảy tới bảng…</option>
+          {sortedTableNames.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
         <button className="ufv-btn" onClick={autoLayout} title="Sắp xếp lại tự động theo nhóm liên kết">
           ↻ Auto Layout
+        </button>
+        <button className="ufv-btn" onClick={fitToScreen} title="Căn vừa toàn bộ sơ đồ vào khung nhìn">
+          ⊡ Fit
         </button>
         <button className="ufv-btn" onClick={() => setZoom((z) => Math.max(0.2, Number((z - 0.15).toFixed(2))))}>
           −
@@ -148,24 +272,17 @@ export default function ErdDesigner({ graph, onSelectTable }: Props) {
         <button className="ufv-btn" onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.15).toFixed(2))))}>
           +
         </button>
-        <button
-          className="ufv-btn"
-          onClick={() => {
-            setZoom(1);
-            setPan({ x: 0, y: 0 });
-            setSelectedTable(null);
-          }}
-        >
-          Reset
+        <button className="ufv-btn" onClick={exportErdSvg} title="Lưu sơ đồ ERD thành file ảnh vector .svg">
+          ⬇ SVG
         </button>
         {selectedTable && onSelectTable && (
           <button className="ufv-btn ufv-btn-primary" onClick={() => onSelectTable(selectedTable)}>
-            Mở bảng "{selectedTable}"
+            Mở "{selectedTable}"
           </button>
         )}
         <span className="ufv-spacer" />
         <span className="ufv-badge">
-          {graph.tables.length} bảng · {graph.edges.length} quan hệ FK
+          {graph.tables.length} bảng · {graph.edges.length} FK
         </span>
       </div>
 
@@ -308,6 +425,41 @@ export default function ErdDesigner({ graph, onSelectTable }: Props) {
             })}
           </g>
         </svg>
+
+        <div className="ufv-erd-minimap" title="Bấm vào Minimap để di chuyển nhanh">
+          <svg
+            width={miniW}
+            height={miniH}
+            viewBox={`0 0 ${miniW} ${miniH}`}
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const cx = (e.clientX - rect.left) / miniScale;
+              const cy = (e.clientY - rect.top) / miniScale;
+              setPan({
+                x: Math.round(viewportSize.w / 2 - cx * zoom),
+                y: Math.round(viewportSize.h / 2 - cy * zoom),
+              });
+            }}
+          >
+            {nodes.map((n) => (
+              <rect
+                key={n.name}
+                x={n.x * miniScale}
+                y={n.y * miniScale}
+                width={Math.max(3, n.width * miniScale)}
+                height={Math.max(2, n.height * miniScale)}
+                className={selectedTable?.toLowerCase() === n.name.toLowerCase() ? 'ufv-mini-node-sel' : 'ufv-mini-node'}
+              />
+            ))}
+            <rect
+              x={viewRectX}
+              y={viewRectY}
+              width={Math.max(8, viewRectW)}
+              height={Math.max(6, viewRectH)}
+              className="ufv-mini-viewport"
+            />
+          </svg>
+        </div>
       </div>
     </div>
   );
