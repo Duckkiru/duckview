@@ -5,15 +5,12 @@ import * as vscode from 'vscode';
 import { existsSync, promises as fs, readFileSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { createHexPayload, readHexChunk } from '../adapters/hexAdapter';
 import { createMediaPayload } from '../adapters/mediaAdapter';
-import { createFontPayload } from '../adapters/fontAdapter';
 import { createPdfPayload } from '../adapters/pdfAdapter';
-import { applyPdfOperations, extractPdfPages } from '../adapters/pdfEditAdapter';
 import { createSqlitePayload } from '../adapters/sqliteAdapter';
 import type { ParsedWorkbook } from '../adapters/spreadsheetAdapter';
-import { applySpreadsheetMutation, cloneWorkbook } from '../adapters/spreadsheetMutations';
-import { inspectZipCentralDirectory, safeUnzipEntries } from './archiveGuard';
 import {
   applyHexPatchesInPlace,
   atomicWriteBytes,
@@ -25,7 +22,6 @@ import { CircuitBreaker } from './circuitBreaker';
 import { buildWebviewCsp, createCspNonce, getCspProfileForViewer } from './csp';
 import { convertDocumentToPdfWithLibreOffice, detectExternalTool } from './externalTools';
 import { createFileAccessor, type FileAccessor, type FileDisposable } from './fileAccessor';
-import { parseEmlBytes } from './emlParser';
 import { detectFileFormat } from './formatDetector';
 import { buildSafeMarkdownExport } from './markdownExporter';
 import { MemoryBudgetManager, type MemoryLease } from './memoryBudgetManager';
@@ -46,15 +42,6 @@ import type {
   ViewerPayload,
   WebviewToHostMessage,
 } from './protocol';
-import { sanitizeUntrustedHtml } from './sanitizer';
-import {
-  applyZipMutations,
-  serializeHtmlToDocx,
-  serializeHtmlToRtf,
-  serializeSheetToDelimited,
-  serializeSlidesToPptx,
-  serializeWorkbookToXlsx,
-} from './serializers';
 import { buildSafeDbTableMarkdown } from './sqliteHelpers';
 import { parseHexPattern, searchHexStream } from './hexSearch';
 import { deleteHotExitBackup, readHotExitBackup, writeHotExitBackup } from './hotExitStore';
@@ -62,6 +49,23 @@ import { searchSheetRows } from './spreadsheetSearch';
 import { SqliteQueryCancelledError, SqliteWorkerClient } from './sqliteWorkerClient';
 import { WorkerOomOrCrashError, WorkerPool } from './workerPool';
 import type { WorkerParseResponse, WorkerRequest } from '../workers/parseWorker';
+
+const nodeRequire = createRequire(__filename);
+const lazyCache = new Map<string, unknown>();
+
+function loadLazyModule<T>(extensionPath: string, bundleFile: string): T {
+  const fullPath = join(extensionPath, 'dist', 'lazy', bundleFile);
+  const cached = lazyCache.get(fullPath);
+  if (cached) return cached as T;
+  const loaded = nodeRequire(fullPath) as T;
+  lazyCache.set(fullPath, loaded);
+  return loaded;
+}
+
+type PdfEditBundle = typeof import('../lazy/pdfEdit');
+type FontLoadBundle = typeof import('../lazy/fontLoad');
+type EmlLoadBundle = typeof import('../lazy/emlLoad');
+type DocOpsBundle = typeof import('../lazy/docOps');
 
 const MAX_FULL_PARSE_BYTES = 100 * 1024 * 1024;
 const SQLITE_WASM_CAP = 500 * 1024 * 1024;
@@ -569,6 +573,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       if (targetKind === 'font') {
         const fontUri = webviewPanel.webview.asWebviewUri(document.uri).toString();
         const fontBytes = stat.size <= 15 * 1024 * 1024 ? await accessor.readAll(15 * 1024 * 1024) : undefined;
+        const { createFontPayload } = loadLazyModule<FontLoadBundle>(this.context.extensionPath, 'fontLoad.js');
         const payload = createFontPayload({
           fontUri,
           fileName: accessor.fileName,
@@ -817,6 +822,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
             };
             restored = true;
           } else if (targetKind === 'word' && hotBackup.wordHtml !== undefined) {
+            const { sanitizeUntrustedHtml } = loadLazyModule<DocOpsBundle>(this.context.extensionPath, 'docOps.js');
             const clean = sanitizeUntrustedHtml(hotBackup.wordHtml, { allowRemoteResources: false }).html;
             session.cachedWordHtml = clean;
             resp.payload = {
@@ -863,6 +869,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           } else if (targetKind === 'archive' && hotBackup.bytesBase64) {
             const restoredZip = new Uint8Array(Buffer.from(hotBackup.bytesBase64, 'base64'));
             session.cachedZipBytes = restoredZip;
+            const { inspectZipCentralDirectory } = loadLazyModule<DocOpsBundle>(this.context.extensionPath, 'docOps.js');
             const entries = inspectZipCentralDirectory(restoredZip);
             resp.payload = {
               kind: 'archive',
@@ -1092,6 +1099,10 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
 
         case 'mutateSpreadsheet': {
           if (!session.cachedWorkbook) return;
+          const { applySpreadsheetMutation, cloneWorkbook } = loadLazyModule<DocOpsBundle>(
+            this.context.extensionPath,
+            'docOps.js',
+          );
           if (msg.mutation.op === 'recalculate') {
             const { activeSheetIndex } = applySpreadsheetMutation(session.cachedWorkbook, msg.mutation);
             pushSpreadsheetPage(activeSheetIndex, msg.viewStartRow, msg.pageSize, 'recalc');
@@ -1133,6 +1144,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         case 'requestEmailAttachment': {
           try {
             const bytes = await accessor.readAll(MAX_FULL_PARSE_BYTES);
+            const { parseEmlBytes } = loadLazyModule<EmlLoadBundle>(this.context.extensionPath, 'emlLoad.js');
             const parsed = parseEmlBytes(bytes);
             const att = parsed.attachments[msg.index];
             if (!att) return;
@@ -1219,6 +1231,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         case 'updateWordHtml': {
           if (!ensureEditable('Sửa tài liệu')) return;
           const prev = session.cachedWordHtml ?? '';
+          const { sanitizeUntrustedHtml } = loadLazyModule<DocOpsBundle>(this.context.extensionPath, 'docOps.js');
           const sanitized = sanitizeUntrustedHtml(msg.html, { allowRemoteResources: false }).html;
           session.cachedWordHtml = sanitized;
           markDirty(
@@ -1282,6 +1295,10 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
             return;
           }
           try {
+            const { applyPdfOperations, extractPdfPages } = loadLazyModule<PdfEditBundle>(
+              this.context.extensionPath,
+              'pdfEdit.js',
+            );
             if (msg.op === 'extract') {
               const extracted = await extractPdfPages(session.cachedPdfBytes, [msg.pageIndex]);
               const defaultUri = vscode.Uri.file(
@@ -1660,6 +1677,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
               if (!picked?.[0]) return;
               const outRoot = picked[0].fsPath;
               const filter = msg.op === 'extractEntry' && msg.entryPath ? (p: string) => p === msg.entryPath : undefined;
+              const { safeUnzipEntries } = loadLazyModule<DocOpsBundle>(this.context.extensionPath, 'docOps.js');
               const { files } = safeUnzipEntries(session.cachedZipBytes, undefined, filter);
               let count = 0;
               for (const [relPath, bytes] of Object.entries(files)) {
@@ -1672,6 +1690,10 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
               return;
             }
 
+            const { applyZipMutations, inspectZipCentralDirectory } = loadLazyModule<DocOpsBundle>(
+              this.context.extensionPath,
+              'docOps.js',
+            );
             const prevZip = session.cachedZipBytes;
             let nextZip: Uint8Array;
             if (msg.op === 'addFromDisk') {
@@ -1952,15 +1974,27 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
 
       let outBytes: Uint8Array | null = null;
       if (meta.viewerKind === 'spreadsheet' && session.cachedWorkbook) {
+        const { serializeSheetToDelimited, serializeWorkbookToXlsx } = loadLazyModule<DocOpsBundle>(
+          this.context.extensionPath,
+          'docOps.js',
+        );
         if (targetExt === '.csv') outBytes = serializeSheetToDelimited(session.cachedWorkbook.sheets[0], ',');
         else if (targetExt === '.tsv') outBytes = serializeSheetToDelimited(session.cachedWorkbook.sheets[0], '\t');
         else outBytes = serializeWorkbookToXlsx(session.cachedWorkbook.sheets);
       } else if (meta.viewerKind === 'word' && session.cachedWordHtml !== undefined) {
+        const { serializeHtmlToDocx, serializeHtmlToRtf } = loadLazyModule<DocOpsBundle>(
+          this.context.extensionPath,
+          'docOps.js',
+        );
         outBytes =
           targetExt === '.rtf'
             ? serializeHtmlToRtf(session.cachedWordHtml)
             : serializeHtmlToDocx(session.cachedWordHtml);
       } else if (meta.viewerKind === 'presentation' && session.cachedSlides) {
+        const { serializeSlidesToPptx } = loadLazyModule<DocOpsBundle>(
+          this.context.extensionPath,
+          'docOps.js',
+        );
         outBytes = serializeSlidesToPptx(session.cachedSlides);
       } else if (meta.viewerKind === 'pdf' && session.cachedPdfBytes) {
         outBytes = session.cachedPdfBytes;

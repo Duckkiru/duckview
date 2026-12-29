@@ -15,15 +15,17 @@ let hexProvider: UniversalViewerProvider | undefined;
 let siblingBus: vscode.EventEmitter<SiblingSaveEvent> | undefined;
 
 export function activate(context: vscode.ExtensionContext): void {
-  void sweepOrphanedTempDirs();
-
-  // Sweep any orphaned `.ufv-tmp-*` / `.ufv-bak-tmp-*` files tracked in globalState from a prior crash
-  const trackedOrphans = context.globalState.get<string[]>(ORPHAN_TMP_STATE_KEY, []);
-  if (trackedOrphans.length > 0) {
-    void sweepOrphanTmpFiles(trackedOrphans).then(() => {
-      void context.globalState.update(ORPHAN_TMP_STATE_KEY, []);
-    });
-  }
+  // Defer startup orphan cleanup so extension activation finishes immediately without disk I/O
+  const sweepTimer = setTimeout(() => {
+    void sweepOrphanedTempDirs();
+    const trackedOrphans = context.globalState.get<string[]>(ORPHAN_TMP_STATE_KEY, []);
+    if (trackedOrphans.length > 0) {
+      void sweepOrphanTmpFiles(trackedOrphans).then(() => {
+        void context.globalState.update(ORPHAN_TMP_STATE_KEY, []);
+      });
+    }
+  }, 2000);
+  sweepTimer.unref?.();
 
   siblingBus = new vscode.EventEmitter<SiblingSaveEvent>();
   primaryProvider = new UniversalViewerProvider(context, false, siblingBus);
