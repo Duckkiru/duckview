@@ -377,15 +377,15 @@ ${nodeSvg}
                   }}
                   onDoubleClick={() => onSelectTable?.(node.name)}
                 >
-                  <rect width={node.width} height={node.height} rx={7} ry={7} className="ufv-erd-card" />
+                  <rect width={node.width} height={node.height} rx={14} ry={14} className="ufv-erd-card" />
                   <rect
                     width={node.width}
                     height={ERD_HEADER_HEIGHT}
-                    rx={7}
-                    ry={7}
+                    rx={14}
+                    ry={14}
                     className={table.type === 'view' ? 'ufv-erd-head-view' : 'ufv-erd-head-table'}
                   />
-                  <rect y={ERD_HEADER_HEIGHT - 8} width={node.width} height={8} className={table.type === 'view' ? 'ufv-erd-head-view' : 'ufv-erd-head-table'} />
+                  <rect y={ERD_HEADER_HEIGHT - 12} width={node.width} height={12} className={table.type === 'view' ? 'ufv-erd-head-view' : 'ufv-erd-head-table'} />
                   <text x={10} y={21} className="ufv-erd-title">
                     {table.name.length > 21 ? `${table.name.slice(0, 20)}…` : table.name}
                   </text>
