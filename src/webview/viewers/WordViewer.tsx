@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
 import type { WordPayload } from '../../core/protocol';
+import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
 interface Props {
@@ -12,6 +13,7 @@ interface Props {
 }
 
 export default function WordViewer({ payload, canEdit }: Props) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<'clean' | 'edit' | 'layout'>('clean');
   const layoutHostRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
@@ -43,11 +45,11 @@ export default function WordViewer({ payload, canEdit }: Props) {
           setLazyDocxBase64(msg.base64);
           setLayoutError(null);
         } else {
-          setLayoutError(msg.error ?? 'Không tải được dữ liệu Layout gốc.');
+          setLayoutError(msg.error ?? t('word.loadLayoutErr'));
         }
       }
     });
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (mode === 'edit' && editorRef.current && editorRef.current.innerHTML !== draftHtml) {
@@ -135,14 +137,14 @@ export default function WordViewer({ payload, canEdit }: Props) {
             className={`ufv-seg-btn ${mode === 'clean' ? 'ufv-seg-btn-active' : ''}`}
             onClick={() => setMode('clean')}
           >
-            Đọc sạch
+            {t('word.cleanTab')}
           </button>
           {canEdit && (
             <button
               className={`ufv-seg-btn ${mode === 'edit' ? 'ufv-seg-btn-active' : ''}`}
               onClick={() => setMode('edit')}
             >
-              Soạn thảo
+              {t('word.editTab')}
             </button>
           )}
           {canShowLayout && (
@@ -150,7 +152,7 @@ export default function WordViewer({ payload, canEdit }: Props) {
               className={`ufv-seg-btn ${mode === 'layout' ? 'ufv-seg-btn-active' : ''}`}
               onClick={() => setMode('layout')}
             >
-              Layout gốc
+              {t('word.layoutTab')}
             </button>
           )}
         </div>
@@ -158,13 +160,13 @@ export default function WordViewer({ payload, canEdit }: Props) {
         {mode === 'edit' && canEdit && (
           <>
             <span className="ufv-divider" />
-            <button className="ufv-btn ufv-btn-ghost" title="In đậm" onClick={() => execFmt('bold')}>
+            <button className="ufv-btn ufv-btn-ghost" title={t('word.boldTitle')} onClick={() => execFmt('bold')}>
               <strong>B</strong>
             </button>
-            <button className="ufv-btn ufv-btn-ghost" title="In nghiêng" onClick={() => execFmt('italic')}>
+            <button className="ufv-btn ufv-btn-ghost" title={t('word.italicTitle')} onClick={() => execFmt('italic')}>
               <em>I</em>
             </button>
-            <button className="ufv-btn ufv-btn-ghost" title="Gạch chân" onClick={() => execFmt('underline')}>
+            <button className="ufv-btn ufv-btn-ghost" title={t('word.underlineTitle')} onClick={() => execFmt('underline')}>
               <u>U</u>
             </button>
             <span className="ufv-divider" />
@@ -182,7 +184,7 @@ export default function WordViewer({ payload, canEdit }: Props) {
               • List
             </button>
             <button className="ufv-btn ufv-btn-ghost" onClick={insertTable}>
-              + Bảng
+              {t('word.addTableBtn')}
             </button>
           </>
         )}
@@ -190,9 +192,7 @@ export default function WordViewer({ payload, canEdit }: Props) {
 
       {payload.hasRemoteResources && (
         <div className="ufv-banner">
-          <span>
-            Blocked {payload.remoteUrlsBlocked.length} external resource(s) to prevent remote tracking pixels.
-          </span>
+          <span>{t('word.blockedRemote', { count: payload.remoteUrlsBlocked.length })}</span>
         </div>
       )}
 
@@ -212,8 +212,8 @@ export default function WordViewer({ payload, canEdit }: Props) {
 
       {mode === 'layout' && (
         <div className="ufv-docx-layout-host">
-          {layoutLoading && <div className="ufv-center-state">Đang nạp Layout gốc…</div>}
-          {layoutError && <div className="ufv-error-box">Layout preview error: {layoutError}</div>}
+          {layoutLoading && <div className="ufv-center-state">{t('word.loadingLayout')}</div>}
+          {layoutError && <div className="ufv-error-box">{t('word.layoutError', { err: layoutError })}</div>}
           <div ref={layoutHostRef} />
         </div>
       )}

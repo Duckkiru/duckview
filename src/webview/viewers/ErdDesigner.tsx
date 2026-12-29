@@ -2,6 +2,7 @@
 // All Rights Reserved.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useI18n } from '../i18n';
 import { getVsCodeApi } from '../vscodeApi';
 import {
   ERD_HEADER_HEIGHT,
@@ -27,6 +28,7 @@ function escapeXmlAttr(s: string): string {
 }
 
 export default function ErdDesigner({ graph, onSelectTable }: Props) {
+  const { t } = useI18n();
   const initialLayout = useMemo(() => computeErdLayout(graph), [graph]);
   const [nodes, setNodes] = useState<ErdNodeLayout[]>(initialLayout.nodes);
   const [zoom, setZoom] = useState(1);
@@ -215,7 +217,7 @@ ${nodeSvg}
   if (graph.tables.length === 0) {
     return (
       <div className="ufv-center-state">
-        <p className="ufv-meta-muted">Không có bảng nào để vẽ sơ đồ ERD.</p>
+        <p className="ufv-meta-muted">{t('erd.empty')}</p>
       </div>
     );
   }
@@ -234,7 +236,7 @@ ${nodeSvg}
       <div className="ufv-sheet-bar">
         <input
           className="ufv-input ufv-search-input"
-          placeholder="Tìm bảng…"
+          placeholder={t('erd.searchPlaceholder')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => {
@@ -250,20 +252,20 @@ ${nodeSvg}
           onChange={(e) => {
             if (e.target.value) focusTable(e.target.value);
           }}
-          title="Nhảy nhanh tới bảng"
+          title={t('erd.jumpTitle')}
         >
-          <option value="">Nhảy tới bảng…</option>
+          <option value="">{t('erd.jumpDefault')}</option>
           {sortedTableNames.map((name) => (
             <option key={name} value={name}>
               {name}
             </option>
           ))}
         </select>
-        <button className="ufv-btn" onClick={autoLayout} title="Sắp xếp lại tự động theo nhóm liên kết">
+        <button className="ufv-btn" onClick={autoLayout} title={t('erd.autoLayoutTitle')}>
           ↻ Auto Layout
         </button>
-        <button className="ufv-btn" onClick={fitToScreen} title="Căn vừa toàn bộ sơ đồ vào khung nhìn">
-          ⊡ Fit
+        <button className="ufv-btn" onClick={fitToScreen} title={t('erd.fitTitle')}>
+          ⊡ {t('common.fit')}
         </button>
         <button className="ufv-btn" onClick={() => setZoom((z) => Math.max(0.2, Number((z - 0.15).toFixed(2))))}>
           −
@@ -272,17 +274,17 @@ ${nodeSvg}
         <button className="ufv-btn" onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.15).toFixed(2))))}>
           +
         </button>
-        <button className="ufv-btn" onClick={exportErdSvg} title="Lưu sơ đồ ERD thành file ảnh vector .svg">
+        <button className="ufv-btn" onClick={exportErdSvg} title={t('erd.exportSvgTitle')}>
           ⬇ SVG
         </button>
         {selectedTable && onSelectTable && (
           <button className="ufv-btn ufv-btn-primary" onClick={() => onSelectTable(selectedTable)}>
-            Mở "{selectedTable}"
+            {t('erd.openTableBtn', { name: selectedTable })}
           </button>
         )}
         <span className="ufv-spacer" />
         <span className="ufv-badge">
-          {graph.tables.length} bảng · {graph.edges.length} FK
+          {t('erd.statsBadge', { tables: graph.tables.length, edges: graph.edges.length })}
         </span>
       </div>
 
@@ -417,7 +419,7 @@ ${nodeSvg}
 
                   {hiddenCols > 0 && (
                     <text x={10} y={ERD_HEADER_HEIGHT + shownCols.length * ERD_ROW_HEIGHT + 16} className="ufv-erd-col-type">
-                      + {hiddenCols} cột khác…
+                      {t('erd.moreCols', { count: hiddenCols })}
                     </text>
                   )}
                 </g>
@@ -426,7 +428,7 @@ ${nodeSvg}
           </g>
         </svg>
 
-        <div className="ufv-erd-minimap" title="Bấm vào Minimap để di chuyển nhanh">
+        <div className="ufv-erd-minimap" title={t('erd.minimapTitle')}>
           <svg
             width={miniW}
             height={miniH}

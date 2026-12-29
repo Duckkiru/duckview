@@ -3,12 +3,14 @@
 
 import { useEffect, useState } from 'react';
 import type { FontPayload } from '../../core/protocol';
+import { useI18n } from '../i18n';
 
 interface Props {
   payload: FontPayload;
 }
 
 export default function FontViewer({ payload }: Props) {
+  const { t } = useI18n();
   const [sampleText, setSampleText] = useState(
     'The quick brown fox jumps over the lazy dog · Tiếng Việt: Ă Â Đ Ê Ô Ơ Ư 0123456789',
   );
@@ -47,11 +49,11 @@ export default function FontViewer({ payload }: Props) {
             className="ufv-input ufv-formula-input"
             value={sampleText}
             onChange={(e) => setSampleText(e.target.value)}
-            placeholder="Type sample text…"
+            placeholder={t('font.samplePlaceholder')}
           />
         </div>
 
-        {error && <div className="ufv-error-box">Font load error: {error}</div>}
+        {error && <div className="ufv-error-box">{t('font.loadError', { err: error })}</div>}
 
         <div className="ufv-font-samples" style={{ fontFamily: loadedFamily ? `"${loadedFamily}"` : 'inherit' }}>
           {[14, 18, 24, 32, 48].map((sz) => (
@@ -64,7 +66,7 @@ export default function FontViewer({ payload }: Props) {
 
         {payload.glyphs.length > 0 && (
           <div className="ufv-glyph-section">
-            <h4>Glyph Preview ({payload.glyphs.length})</h4>
+            <h4>{t('font.glyphHeading', { count: payload.glyphs.length })}</h4>
             <div className="ufv-glyph-grid" style={{ fontFamily: loadedFamily ? `"${loadedFamily}"` : 'inherit' }}>
               {payload.glyphs.map((ch, idx) => (
                 <div key={idx} className="ufv-glyph-cell" title={`U+${ch.codePointAt(0)?.toString(16).toUpperCase()}`}>
@@ -77,8 +79,8 @@ export default function FontViewer({ payload }: Props) {
       </main>
 
       <aside className="ufv-hex-inspector">
-        <h4>Font Metadata</h4>
-        <div className="ufv-kv"><span>File Size</span><span>{payload.fileSize.toLocaleString()} B</span></div>
+        <h4>{t('font.metaHeading')}</h4>
+        <div className="ufv-kv"><span>{t('font.fileSize')}</span><span>{payload.fileSize.toLocaleString()} B</span></div>
         {metaEntries.map(([k, v]) => (
           <div key={k} className="ufv-kv">
             <span>{k}</span>

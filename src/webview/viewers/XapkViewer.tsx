@@ -3,6 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { XapkEntryCategory, XapkPayload } from '../../core/protocol';
+import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
 interface Props {
@@ -37,6 +38,7 @@ function isSafeImageDataUri(uri: string | undefined): uri is string {
 }
 
 export default function XapkViewer({ payload, onOpenHex }: Props) {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [filter, setFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | XapkEntryCategory>('all');
@@ -114,21 +116,21 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
           className={`ufv-btn ${activeTab === 'overview' ? 'ufv-btn-active' : 'ufv-btn-ghost'}`}
           onClick={() => setActiveTab('overview')}
         >
-          Overview
+          {t('common.overview')}
         </button>
         <button
           className={`ufv-btn ${activeTab === 'files' ? 'ufv-btn-active' : 'ufv-btn-ghost'}`}
           onClick={() => setActiveTab('files')}
         >
-          Archive Tree ({payload.entries.length})
+          {t('xapk.archiveTreeTab', { count: payload.entries.length })}
         </button>
         {payload.hasEncryptedEntries && (
           <span className="ufv-badge ufv-badge-warn">
-            Encrypted ({payload.encryptedEntryCount})
+            {t('xapk.encryptedBadge', { count: payload.encryptedEntryCount })}
           </span>
         )}
         {payload.hasBinaryAndroidManifest && (
-          <span className="ufv-badge">Binary AXML Manifest</span>
+          <span className="ufv-badge">{t('xapk.binaryManifestBadge')}</span>
         )}
         {payload.hasDexFiles && (
           <span className="ufv-badge">{payload.dexCount} DEX</span>
@@ -136,7 +138,7 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
         <div className="ufv-spacer" />
         {onOpenHex && (
           <button className="ufv-btn ufv-btn-ghost" onClick={onOpenHex}>
-            Open as Hex
+            {t('common.openHex')}
           </button>
         )}
       </div>
@@ -156,7 +158,7 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
                   />
                 )}
                 <div>
-                  <strong>{payload.appName ?? payload.packageName ?? 'Android App Package'}</strong>
+                  <strong>{payload.appName ?? payload.packageName ?? t('xapk.defaultTitle')}</strong>
                   {payload.packageName && (
                     <div className="ufv-meta-muted">{payload.packageName}</div>
                   )}
@@ -171,47 +173,50 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
             )}
 
             <div className="ufv-kv">
-              <span>Package ID</span>
+              <span>{t('xapk.packageId')}</span>
               <span>{payload.packageName ?? '—'}</span>
             </div>
             <div className="ufv-kv">
-              <span>Version</span>
+              <span>{t('xapk.version')}</span>
               <span>
                 {payload.versionName ?? '—'}
                 {payload.versionCode ? ` (${payload.versionCode})` : ''}
               </span>
             </div>
             <div className="ufv-kv">
-              <span>SDK Levels</span>
+              <span>{t('xapk.sdkLevels')}</span>
               <span>
-                Min {payload.minSdk ?? '—'} / Target {payload.targetSdk ?? '—'}
+                {t('xapk.sdkValue', { min: payload.minSdk ?? '—', target: payload.targetSdk ?? '—' })}
               </span>
             </div>
             <div className="ufv-kv">
-              <span>Archive Size</span>
+              <span>{t('xapk.archiveSize')}</span>
               <span>{formatBytes(payload.totalSize)}</span>
             </div>
             {payload.declaredTotalSize !== undefined && (
               <div className="ufv-kv">
-                <span>Declared Total Size</span>
+                <span>{t('xapk.declaredSize')}</span>
                 <span>{formatBytes(payload.declaredTotalSize)}</span>
               </div>
             )}
             <div className="ufv-kv">
-              <span>Uncompressed Entries</span>
+              <span>{t('xapk.uncompressedEntries')}</span>
               <span>
-                {formatBytes(payload.totalUncompressed)} ({payload.entries.length} entries)
+                {t('xapk.entriesCount', {
+                  size: formatBytes(payload.totalUncompressed),
+                  count: payload.entries.length,
+                })}
               </span>
             </div>
             {payload.nativeAbis.length > 0 && (
               <div className="ufv-kv">
-                <span>Native ABIs</span>
+                <span>{t('xapk.nativeAbis')}</span>
                 <span>{payload.nativeAbis.join(', ')}</span>
               </div>
             )}
             {payload.locales.length > 0 && (
               <div className="ufv-kv">
-                <span>Locales</span>
+                <span>{t('xapk.locales')}</span>
                 <span>{payload.locales.slice(0, 16).join(', ')}{payload.locales.length > 16 ? ` (+${payload.locales.length - 16})` : ''}</span>
               </div>
             )}
@@ -225,10 +230,10 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
 
           <div className="ufv-info-card">
             <div className="ufv-card-head">
-              <strong>Permissions ({payload.permissions.length})</strong>
+              <strong>{t('xapk.permissionsHeading', { count: payload.permissions.length })}</strong>
             </div>
             {payload.permissions.length === 0 ? (
-              <p className="ufv-meta-muted">No permissions declared in package metadata.</p>
+              <p className="ufv-meta-muted">{t('xapk.noPermissions')}</p>
             ) : (
               <div>
                 <div className="ufv-sheet-bar">
@@ -244,8 +249,8 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
                     onClick={() => setShowAllPermissions((prev) => !prev)}
                   >
                     {showAllPermissions
-                      ? 'Show fewer permissions'
-                      : `Show all ${payload.permissions.length} permissions`}
+                      ? t('xapk.showFewerPerms')
+                      : t('xapk.showAllPerms', { count: payload.permissions.length })}
                   </button>
                 )}
               </div>
@@ -254,10 +259,10 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
 
           <div className="ufv-info-card">
             <div className="ufv-card-head">
-              <strong>Split APKs ({payload.splitApks.length})</strong>
+              <strong>{t('xapk.splitApksHeading', { count: payload.splitApks.length })}</strong>
             </div>
             {payload.splitApks.length === 0 ? (
-              <p className="ufv-meta-muted">No split APK entries found.</p>
+              <p className="ufv-meta-muted">{t('xapk.noSplitApks')}</p>
             ) : (
               payload.splitApks.map((split) => (
                 <div key={`${split.id}-${split.file}`} className="ufv-kv">
@@ -273,10 +278,10 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
 
           <div className="ufv-info-card">
             <div className="ufv-card-head">
-              <strong>OBB Expansions ({payload.expansions.length})</strong>
+              <strong>{t('xapk.obbHeading', { count: payload.expansions.length })}</strong>
             </div>
             {payload.expansions.length === 0 ? (
-              <p className="ufv-meta-muted">No OBB expansion files found.</p>
+              <p className="ufv-meta-muted">{t('xapk.noObb')}</p>
             ) : (
               payload.expansions.map((obb) => (
                 <div key={`${obb.id}-${obb.file}`} className="ufv-kv">
@@ -299,18 +304,16 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
             payload.hasDexFiles) && (
             <div className="ufv-info-card">
               <div className="ufv-card-head">
-                <strong>Inspection Notes</strong>
+                <strong>{t('xapk.notesHeading')}</strong>
               </div>
               {payload.warnings.map((w, i) => (
                 <div key={i} className="ufv-kv">
-                  <span className="ufv-badge ufv-badge-warn">Note</span>
+                  <span className="ufv-badge ufv-badge-warn">{t('xapk.noteTag')}</span>
                   <span>{w}</span>
                 </div>
               ))}
               {payload.warnings.length === 0 && (
-                <p className="ufv-meta-muted">
-                  Metadata and file tree inspected safely in memory without executing or decompiling bytecode.
-                </p>
+                <p className="ufv-meta-muted">{t('xapk.safeInspectNote')}</p>
               )}
             </div>
           )}
@@ -321,7 +324,7 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
             <div className="ufv-sheet-bar">
               <input
                 className="ufv-input"
-                placeholder="Filter entries..."
+                placeholder={t('xapk.filterPlaceholder')}
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
               />
@@ -334,7 +337,7 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
                   className={`ufv-btn ${categoryFilter === cat.key ? 'ufv-btn-active' : 'ufv-btn-ghost'}`}
                   onClick={() => setCategoryFilter(cat.key)}
                 >
-                  {cat.label}
+                  {cat.key === 'all' ? t('xapk.catAll') : cat.label}
                 </button>
               ))}
             </div>
@@ -356,15 +359,13 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
 
           <div className="ufv-preview-pane">
             {!selectedPath && (
-              <p className="ufv-meta-muted">
-                Select an archive entry on the left to inspect its contents in memory.
-              </p>
+              <p className="ufv-meta-muted">{t('xapk.selectPrompt')}</p>
             )}
             {selectedPath && (
               <div className="ufv-sheet-bar">
                 <strong>{selectedPath}</strong>
                 {selectedEntry?.isEncrypted && (
-                  <span className="ufv-badge ufv-badge-warn">Encrypted</span>
+                  <span className="ufv-badge ufv-badge-warn">{t('xapk.encryptedTag')}</span>
                 )}
                 {selectedEntry && (
                   <span className="ufv-badge">{formatBytes(selectedEntry.uncompressedSize)}</span>
@@ -372,18 +373,18 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
                 <div className="ufv-spacer" />
                 {onOpenHex && (
                   <button className="ufv-btn ufv-btn-ghost" onClick={onOpenHex}>
-                    Hex View
+                    {t('xapk.hexViewBtn')}
                   </button>
                 )}
               </div>
             )}
             {selectedPath && !preview && (
-              <p className="ufv-meta-muted">Inspecting {selectedPath}…</p>
+              <p className="ufv-meta-muted">{t('xapk.inspecting', { path: selectedPath })}</p>
             )}
             {preview && (
               <div>
                 {preview.truncated && (
-                  <div className="ufv-badge ufv-badge-warn">Preview truncated for safety</div>
+                  <div className="ufv-badge ufv-badge-warn">{t('xapk.truncatedWarn')}</div>
                 )}
                 {preview.contentType === 'image' && isSafeImageDataUri(preview.content) ? (
                   <img className="ufv-svg-img" src={preview.content} alt={preview.entryPath} />

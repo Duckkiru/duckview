@@ -2,19 +2,22 @@
 // All Rights Reserved.
 
 import type { EncryptedPayload } from '../../core/protocol';
+import { useI18n } from '../i18n';
 
 interface Props {
   payload: EncryptedPayload;
   onOpenHex?: () => void;
 }
 
-function getEntropyLabel(level: EncryptedPayload['entropyLevel']): string {
-  if (level === 'high') return 'Cao (đã mã hóa / nén mạnh)';
-  if (level === 'medium') return 'Trung bình';
-  return 'Thấp';
-}
-
 export default function EncryptedViewer({ payload, onOpenHex }: Props) {
+  const { t } = useI18n();
+  const entropyLabel =
+    payload.entropyLevel === 'high'
+      ? t('enc.entropyHigh')
+      : payload.entropyLevel === 'medium'
+        ? t('enc.entropyMedium')
+        : t('enc.entropyLow');
+
   return (
     <div className="ufv-doc-container">
       <div className="ufv-enc-wrap">
@@ -22,12 +25,12 @@ export default function EncryptedViewer({ payload, onOpenHex }: Props) {
           <div className="ufv-sheet-bar ufv-enc-head">
             <span className="ufv-ext-pill ufv-ext-encrypted">{payload.formatLabel}</span>
             <span className={`ufv-badge ${payload.locked ? 'ufv-badge-warn' : ''}`}>
-              {payload.locked ? '🔒 Đã mã hóa / Khóa' : 'Không khóa'}
+              {payload.locked ? t('enc.lockedBadge') : t('enc.unlockedBadge')}
             </span>
             <div className="ufv-spacer" />
             {onOpenHex && (
               <button type="button" className="ufv-btn ufv-btn-primary" onClick={onOpenHex}>
-                Mở bằng Hex Viewer
+                {t('enc.openHexBtn')}
               </button>
             )}
           </div>
@@ -36,9 +39,9 @@ export default function EncryptedViewer({ payload, onOpenHex }: Props) {
 
           <div className="ufv-enc-section">
             <div className="ufv-enc-entropy-head">
-              <strong>Chỉ số Shannon Entropy</strong>
+              <strong>{t('enc.entropyHeading')}</strong>
               <span className="ufv-meta-muted">
-                {payload.entropy.toFixed(3)} / 8.0 ({getEntropyLabel(payload.entropyLevel)})
+                {payload.entropy.toFixed(3)} / 8.0 ({entropyLabel})
               </span>
             </div>
             <progress
@@ -59,7 +62,7 @@ export default function EncryptedViewer({ payload, onOpenHex }: Props) {
 
           {payload.headerPreview && (
             <div className="ufv-enc-section">
-              <div className="ufv-meta-muted ufv-enc-label">Header Preview (đã lọc dữ liệu nhị phân)</div>
+              <div className="ufv-meta-muted ufv-enc-label">{t('enc.headerPreviewLabel')}</div>
               <pre className="ufv-code-pre ufv-enc-pre">{payload.headerPreview}</pre>
             </div>
           )}

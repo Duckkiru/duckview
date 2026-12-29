@@ -2,6 +2,8 @@
 // All Rights Reserved.
 
 export type UiThemeMode = 'auto' | 'light' | 'dark';
+export type UiLanguageMode = 'auto' | 'en' | 'vi';
+export type ResolvedLocale = 'en' | 'vi';
 export type EditMode = 'view' | 'edit';
 
 export type ViewerKind =
@@ -35,6 +37,8 @@ export interface FileMetadata {
   encoding?: string;
   isWorkspaceTrusted: boolean;
   uiTheme?: UiThemeMode;
+  uiLanguage?: UiLanguageMode;
+  resolvedLocale?: ResolvedLocale;
   editMode?: EditMode;
   editLockReason?: string;
   confirmBeforeEdit?: boolean;
@@ -680,6 +684,7 @@ export type HostToWebviewMessage =
   | { type: 'fileChanged'; mtimeMs: number; fileSize: number }
   | { type: 'markdownCopied'; includeHidden: boolean }
   | { type: 'themeChanged'; theme: UiThemeMode }
+  | { type: 'languageChanged'; language: UiLanguageMode; resolvedLocale: ResolvedLocale }
   | { type: 'editModeChanged'; mode: EditMode; reason?: string }
   | { type: 'siblingTabSaved'; message: string }
   | { type: 'sqliteOverview'; overview: SqliteOverviewInfo }
@@ -716,6 +721,7 @@ export type WebviewToHostMessage =
   | { type: 'exportMarkdownFile'; includeHidden: boolean }
   | { type: 'openAsHex' }
   | { type: 'setTheme'; theme: UiThemeMode }
+  | { type: 'setLanguage'; language: UiLanguageMode }
   | { type: 'setEditMode'; mode: EditMode; skipConfirm?: boolean }
   | { type: 'sqliteGetOverview' }
   | { type: 'sqliteGetStructure'; name: string }

@@ -1,0 +1,22 @@
+{
+  "extension.description": "Secure offline viewer, editor, and AI-ready Safe Markdown exporter for Excel, Word, PowerPoint, PDF, SQLite, SQL Dump, Archives, EPUB, Media, Fonts, Email, Certificates, and binary files inside Antigravity IDE, VS Code, Cursor & Windsurf.",
+  "untrustedWorkspaces.description": "Disables external local binaries (LibreOffice, FFmpeg, 7-Zip/unrar) and write actions in untrusted workspaces while keeping offline sandboxed viewers available.",
+  "editor.primary.displayName": "DuckView",
+  "editor.hex.displayName": "DuckView Hex Viewer",
+  "command.openWith.title": "DuckView: Open File with DuckView",
+  "command.openAsHex.title": "DuckView: Open as Hex",
+  "command.extractMarkdown.title": "DuckView: Extract Safe Markdown (AI-Ready)",
+  "config.title": "DuckView",
+  "config.maxConcurrentOpens.description": "Maximum number of files parsed or held active concurrently.",
+  "config.totalMemoryBudgetMb.description": "Estimated global RAM budget across open viewers, workers, and caches (MB).",
+  "config.workerMaxHeapMb.description": "V8 maxOldGenerationSizeMb per worker thread (limits V8 heap only, not OS sandbox).",
+  "config.maxZipRatio.description": "Maximum allowed uncompressed/compressed ratio before blocking as an archive bomb.",
+  "config.maxCellDisplayChars.description": "Maximum characters rendered inline per spreadsheet cell before truncation.",
+  "config.ui.theme.description": "Color theme for DuckView webviews: auto (follow IDE), light, or dark.",
+  "config.ui.language.description": "Interface language for DuckView: auto (follow IDE language), en (English), or vi (Vietnamese).",
+  "config.ui.confirmBeforeEdit.description": "Ask for confirmation once per tab when switching from Read-Only mode to Edit mode.",
+  "config.save.createBackup.description": "Create a one-time .bak backup copy before overwriting a file during an editing session (in addition to atomic temp-file swap).",
+  "config.tools.libreOfficePath.description": "Optional override path for LibreOffice soffice binary (only used in trusted workspaces).",
+  "config.tools.ffmpegPath.description": "Optional override path for FFmpeg binary (only used in trusted workspaces).",
+  "config.tools.sevenZipPath.description": "Optional override path for 7-Zip / unrar binary (only used in trusted workspaces)."
+}

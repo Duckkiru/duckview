@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { MediaPayload } from '../../core/protocol';
+import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
 interface Props {
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export default function MediaViewer({ payload }: Props) {
+  const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
   const [rate, setRate] = useState(1);
   const mediaRef = useRef<HTMLMediaElement | null>(null);
@@ -46,7 +48,7 @@ export default function MediaViewer({ payload }: Props) {
               +
             </button>
             <button className="ufv-btn ufv-btn-ghost" onClick={() => setZoom(1)}>
-              Fit
+              {t('common.fit')}
             </button>
             <span className="ufv-meta-muted">· {payload.mimeType}</span>
           </div>
@@ -61,9 +63,9 @@ export default function MediaViewer({ payload }: Props) {
         </div>
 
         <aside className="ufv-hex-inspector">
-          <h4>Image Info &amp; EXIF / XMP</h4>
+          <h4>{t('media.imageInfoHeading')}</h4>
           <div className="ufv-kv"><span>MIME</span><span>{payload.mimeType}</span></div>
-          <div className="ufv-kv"><span>Size</span><span>{payload.fileSize.toLocaleString()} B</span></div>
+          <div className="ufv-kv"><span>{t('media.size')}</span><span>{payload.fileSize.toLocaleString()} B</span></div>
           {payload.exif.latitude && payload.exif.longitude && (
             <div className="ufv-gps-bar">
               <button
@@ -72,11 +74,11 @@ export default function MediaViewer({ payload }: Props) {
                   getVsCodeApi().postMessage({
                     type: 'copyPlainText',
                     text: `${payload.exif.latitude}, ${payload.exif.longitude}`,
-                    label: 'Tọa độ GPS',
+                    label: t('media.gpsLabel'),
                   })
                 }
               >
-                📋 Copy GPS ({payload.exif.latitude}, {payload.exif.longitude})
+                {t('media.copyGps', { lat: payload.exif.latitude, lon: payload.exif.longitude })}
               </button>
             </div>
           )}
@@ -88,7 +90,7 @@ export default function MediaViewer({ payload }: Props) {
               </div>
             ))
           ) : (
-            <p className="ufv-meta-muted">No EXIF / XMP metadata found.</p>
+            <p className="ufv-meta-muted">{t('media.noExif')}</p>
           )}
         </aside>
       </div>
@@ -102,7 +104,7 @@ export default function MediaViewer({ payload }: Props) {
           <span className="ufv-badge">{payload.mediaKind.toUpperCase()} · {payload.mimeType}</span>
           <div className="ufv-spacer" />
           <label className="ufv-meta-muted">
-            Speed:{' '}
+            {t('media.speed')}{' '}
             <select className="ufv-select" value={rate} onChange={(e) => setRate(Number(e.target.value))}>
               <option value={0.5}>0.5×</option>
               <option value={1}>1×</option>
@@ -134,7 +136,7 @@ export default function MediaViewer({ payload }: Props) {
             src={payload.srcUri}
           />
         )}
-        <p className="ufv-meta-muted">Streamed directly from disk (no full-file RAM buffer).</p>
+        <p className="ufv-meta-muted">{t('media.streamedNote')}</p>
       </div>
     </div>
   );

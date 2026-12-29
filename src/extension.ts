@@ -4,6 +4,7 @@
 import * as vscode from 'vscode';
 import { sweepOrphanTmpFiles } from './core/atomicWriter';
 import { sweepOrphanedTempDirs } from './core/externalTools';
+import { resolveUiLocale, tHost } from './core/hostI18n';
 import {
   ORPHAN_TMP_STATE_KEY,
   UniversalViewerProvider,
@@ -48,7 +49,11 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('universalViewer.openWith', async (uri?: vscode.Uri) => {
       const target = uri ?? vscode.window.activeTextEditor?.document.uri;
       if (!target) {
-        vscode.window.showWarningMessage('Select a file in Explorer first.');
+        const loc = resolveUiLocale(
+          vscode.workspace.getConfiguration('universalViewer').get<string>('ui.language', 'auto'),
+          vscode.env.language,
+        );
+        vscode.window.showWarningMessage(tHost(loc, 'selectFileFirst'));
         return;
       }
       await vscode.commands.executeCommand('vscode.openWith', target, 'universalViewer.optionEditor');
@@ -56,15 +61,23 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('universalViewer.openAsHex', async (uri?: vscode.Uri) => {
       const target = uri ?? vscode.window.activeTextEditor?.document.uri;
       if (!target) {
-        vscode.window.showWarningMessage('Select a file in Explorer first.');
+        const loc = resolveUiLocale(
+          vscode.workspace.getConfiguration('universalViewer').get<string>('ui.language', 'auto'),
+          vscode.env.language,
+        );
+        vscode.window.showWarningMessage(tHost(loc, 'selectFileFirst'));
         return;
       }
       await vscode.commands.executeCommand('vscode.openWith', target, 'universalViewer.hexEditor');
     }),
     vscode.commands.registerCommand('universalViewer.extractMarkdown', async (uri?: vscode.Uri) => {
       const target = uri ?? vscode.window.activeTextEditor?.document.uri;
+      const loc = resolveUiLocale(
+        vscode.workspace.getConfiguration('universalViewer').get<string>('ui.language', 'auto'),
+        vscode.env.language,
+      );
       if (!target || !primaryProvider) {
-        vscode.window.showWarningMessage('Select a file in Explorer first.');
+        vscode.window.showWarningMessage(tHost(loc, 'selectFileFirst'));
         return;
       }
       try {
@@ -76,7 +89,7 @@ export function activate(context: vscode.ExtensionContext): void {
         await vscode.window.showTextDocument(doc, { preview: true });
       } catch (err) {
         vscode.window.showErrorMessage(
-          `Extract Markdown failed: ${err instanceof Error ? err.message : String(err)}`,
+          tHost(loc, 'extractMdFailed', { err: err instanceof Error ? err.message : String(err) }),
         );
       }
     }),

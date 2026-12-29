@@ -1,0 +1,22 @@
+{
+  "extension.description": "Xem, sửa và xuất Markdown an toàn offline cho Excel, Word, PowerPoint, PDF, SQLite, SQL Dump, file nén, EPUB, Media, Font, Email, Chứng chỉ và mọi file nhị phân ngay trong Antigravity IDE, VS Code, Cursor & Windsurf.",
+  "untrustedWorkspaces.description": "Tự động tắt công cụ ngoài (LibreOffice, FFmpeg, 7-Zip/unrar) và khóa thao tác ghi trong workspace chưa tin cậy, vẫn giữ nguyên trình xem offline an toàn.",
+  "editor.primary.displayName": "DuckView",
+  "editor.hex.displayName": "DuckView Trình xem Hex",
+  "command.openWith.title": "DuckView: Mở file bằng DuckView",
+  "command.openAsHex.title": "DuckView: Mở dạng Hex",
+  "command.extractMarkdown.title": "DuckView: Trích Safe Markdown (AI-Ready)",
+  "config.title": "DuckView",
+  "config.maxConcurrentOpens.description": "Số file tối đa được phân tích hoặc giữ hoạt động đồng thời.",
+  "config.totalMemoryBudgetMb.description": "Ngân sách RAM ước tính toàn cục cho tất cả tab xem, worker và bộ nhớ đệm (MB).",
+  "config.workerMaxHeapMb.description": "Giới hạn V8 maxOldGenerationSizeMb cho mỗi luồng worker (chỉ giới hạn heap V8, không phải sandbox hệ điều hành).",
+  "config.maxZipRatio.description": "Tỉ lệ giải nén/nén tối đa cho phép trước khi chặn như bom nén (Zip Bomb).",
+  "config.maxCellDisplayChars.description": "Số ký tự tối đa hiển thị trực tiếp trong mỗi ô bảng tính trước khi cắt gọn.",
+  "config.ui.theme.description": "Giao diện màu cho DuckView: auto (theo IDE), light (Sáng) hoặc dark (Tối).",
+  "config.ui.language.description": "Ngôn ngữ giao diện DuckView: auto (theo ngôn ngữ IDE), en (Tiếng Anh) hoặc vi (Tiếng Việt).",
+  "config.ui.confirmBeforeEdit.description": "Hỏi xác nhận 1 lần mỗi tab khi chuyển từ chế độ Chỉ xem sang chế độ Sửa.",
+  "config.save.createBackup.description": "Tự tạo một bản sao lưu .bak duy nhất trước khi ghi đè file trong phiên sửa (bổ sung cho ghi nguyên tử qua file tạm).",
+  "config.tools.libreOfficePath.description": "Đường dẫn tùy chọn tới file chạy LibreOffice soffice (chỉ dùng trong workspace tin cậy).",
+  "config.tools.ffmpegPath.description": "Đường dẫn tùy chọn tới file chạy FFmpeg (chỉ dùng trong workspace tin cậy).",
+  "config.tools.sevenZipPath.description": "Đường dẫn tùy chọn tới file chạy 7-Zip / unrar (chỉ dùng trong workspace tin cậy)."
+}

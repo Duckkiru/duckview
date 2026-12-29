@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { PdfPayload } from '../../core/protocol';
+import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
 interface Props {
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export default function PdfViewer({ payload, canEdit }: Props) {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocRef = useRef<{
     destroy: () => Promise<void>;
@@ -58,7 +60,7 @@ export default function PdfViewer({ payload, canEdit }: Props) {
         } else if (payload.pdfWebviewUri) {
           source = { url: payload.pdfWebviewUri };
         } else {
-          setError('PDF source unavailable.');
+          setError(t('pdf.sourceUnavailable'));
           return;
         }
 
@@ -163,22 +165,20 @@ export default function PdfViewer({ payload, canEdit }: Props) {
     return (
       <div className="ufv-center-state">
         <div className="ufv-info-card ufv-pw-card">
-          <h3>🔒 PDF được bảo vệ bằng mật khẩu</h3>
-          <p className="ufv-meta-muted">
-            Mật khẩu chỉ dùng tạm trong bộ nhớ để mở file PDF này và không bao giờ lưu lại.
-          </p>
-          {passwordWrong && <div className="ufv-error-box">Mật khẩu không đúng. Vui lòng thử lại.</div>}
+          <h3>{t('pdf.pwHeading')}</h3>
+          <p className="ufv-meta-muted">{t('pdf.pwNote')}</p>
+          {passwordWrong && <div className="ufv-error-box">{t('pdf.pwWrong')}</div>}
           <form className="ufv-pw-form" onSubmit={submitPdfPassword}>
             <input
               type="password"
               className="ufv-input ufv-formula-input"
               autoFocus
-              placeholder="Nhập mật khẩu PDF…"
+              placeholder={t('pdf.pwPlaceholder')}
               value={passwordInput}
               onChange={(e) => setPasswordInput(e.target.value)}
             />
             <button type="submit" className="ufv-btn ufv-btn-primary">
-              Mở khóa PDF
+              {t('pdf.pwSubmit')}
             </button>
           </form>
         </div>
@@ -189,22 +189,27 @@ export default function PdfViewer({ payload, canEdit }: Props) {
   if (error) {
     return (
       <div className="ufv-center-state">
-        <div className="ufv-error-box">PDF render error: {error}</div>
+        <div className="ufv-error-box">{t('pdf.renderError', { err: error })}</div>
       </div>
     );
   }
+
+  const canModifyPdf =
+    canEdit &&
+    numPages > 0 &&
+    (Boolean(payload.pdfBase64) || (Boolean(payload.pdfWebviewUri) && payload.fileSize <= 25 * 1024 * 1024));
 
   return (
     <div>
       <div className="ufv-sheet-bar">
         <button className="ufv-btn" disabled={pageNum <= 1} onClick={() => setPageNum((p) => p - 1)}>
-          Prev
+          {t('common.prev')}
         </button>
         <span className="ufv-badge">
-          Page {pageNum} / {numPages || '…'}
+          {t('pdf.pageBadge', { page: pageNum, total: numPages || '…' })}
         </span>
         <button className="ufv-btn" disabled={pageNum >= numPages} onClick={() => setPageNum((p) => p + 1)}>
-          Next
+          {t('common.next')}
         </button>
         <button className="ufv-btn" onClick={() => setScale((s) => Math.max(0.5, Number((s - 0.25).toFixed(2))))}>
           -
@@ -214,50 +219,50 @@ export default function PdfViewer({ payload, canEdit }: Props) {
           +
         </button>
 
-        {canEdit && Boolean(payload.pdfBase64) && numPages > 0 && (
+        {canModifyPdf && (
           <>
             <span className="ufv-badge">|</span>
             <button className="ufv-btn" onClick={() => sendPdfEdit('rotate', { deltaDegrees: 90 })}>
-              ↻ Rotate 90°
+              {t('pdf.rotateBtn')}
             </button>
             <button
               className="ufv-btn"
               disabled={pageNum <= 1}
               onClick={() => sendPdfEdit('move', { toIndex: pageNum - 2 })}
             >
-              ← Move Left
+              {t('pdf.moveLeftBtn')}
             </button>
             <button
               className="ufv-btn"
               disabled={pageNum >= numPages}
               onClick={() => sendPdfEdit('move', { toIndex: pageNum })}
             >
-              Move Right →
+              {t('pdf.moveRightBtn')}
             </button>
             <button
               className="ufv-btn"
               onClick={() => {
-                const text = window.prompt('Add red text note to top of this page:');
+                const text = window.prompt(t('pdf.notePrompt'));
                 if (text) sendPdfEdit('annotate', { text });
               }}
             >
-              + Note
+              {t('pdf.noteBtn')}
             </button>
             <button className="ufv-btn" onClick={() => sendPdfEdit('extract')}>
-              Extract Page
+              {t('pdf.extractBtn')}
             </button>
             <button
               className="ufv-btn ufv-btn-danger"
               disabled={numPages <= 1}
               onClick={() => {
-                if (window.confirm(`Delete page ${pageNum}?`)) sendPdfEdit('delete');
+                if (window.confirm(t('pdf.deleteConfirm', { page: pageNum }))) sendPdfEdit('delete');
               }}
             >
-              Delete Page
+              {t('pdf.deleteBtn')}
             </button>
           </>
         )}
-        <span className="ufv-badge">Scripting: OFF · XFA: OFF</span>
+        <span className="ufv-badge">{t('pdf.securityBadge')}</span>
       </div>
       <div className="ufv-pdf-canvas-wrap">
         <canvas ref={canvasRef} className="ufv-pdf-canvas" />

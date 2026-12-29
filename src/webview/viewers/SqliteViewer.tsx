@@ -12,6 +12,7 @@ import type {
   SqliteSqlData,
   SqliteStructureInfo,
 } from '../../core/protocol';
+import { useI18n, type I18nContextValue } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 import ErdDesigner from './ErdDesigner';
 
@@ -40,11 +41,12 @@ function validateBrowserCell(
   raw: string,
   col: { name: string; type: string; notNull: boolean; defaultValue: string | null },
   isNull: boolean,
+  t: I18nContextValue['t'],
 ): string | null {
   const hasDefault = col.defaultValue !== null && col.defaultValue !== '';
   if (isNull) {
     if (col.notNull && !hasDefault) {
-      return `Cột "${col.name}" không cho phép NULL (NOT NULL).`;
+      return t('sqlite.valNotNull', { col: col.name });
     }
     return null;
   }
@@ -52,32 +54,32 @@ function validateBrowserCell(
   if (/\b(?:INT|INTEGER|TINYINT|SMALLINT|MEDIUMINT|BIGINT|INT2|INT8)\b/.test(upper)) {
     const trimmed = raw.trim();
     if (trimmed === '') {
-      if (col.notNull && !hasDefault) return `Cột "${col.name}" bắt buộc nhập (NOT NULL).`;
+      if (col.notNull && !hasDefault) return t('sqlite.valRequired', { col: col.name });
       if (hasDefault) return null;
-      return `Cột "${col.name}" kiểu INTEGER — hãy nhập số nguyên hoặc tích NULL.`;
+      return t('sqlite.valIntOrNull', { col: col.name });
     }
     if (!/^[+-]?\d+$/.test(trimmed)) {
-      return `Cột "${col.name}" phải là số nguyên (${col.type}).`;
+      return t('sqlite.valIntInvalid', { col: col.name, type: col.type });
     }
     try {
       const n = BigInt(trimmed);
       if (n < INT64_MIN || n > INT64_MAX) {
-        return `Cột "${col.name}" vượt phạm vi số nguyên 64-bit.`;
+        return t('sqlite.valInt64Range', { col: col.name });
       }
     } catch {
-      return `Cột "${col.name}" không phải số nguyên hợp lệ.`;
+      return t('sqlite.valIntMalformed', { col: col.name });
     }
     return null;
   }
   if (/\b(?:REAL|FLOAT|DOUBLE|NUMERIC|DECIMAL)\b/.test(upper)) {
     const trimmed = raw.trim();
     if (trimmed === '') {
-      if (col.notNull && !hasDefault) return `Cột "${col.name}" bắt buộc nhập (NOT NULL).`;
+      if (col.notNull && !hasDefault) return t('sqlite.valRequired', { col: col.name });
       if (hasDefault) return null;
-      return `Cột "${col.name}" kiểu số — hãy nhập số hoặc tích NULL.`;
+      return t('sqlite.valNumOrNull', { col: col.name });
     }
     if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed) || !Number.isFinite(Number(trimmed))) {
-      return `Cột "${col.name}" phải là số thực hợp lệ (${col.type}).`;
+      return t('sqlite.valNumInvalid', { col: col.name, type: col.type });
     }
   }
   return null;
@@ -115,6 +117,7 @@ function formatBytes(bytes: number): string {
 }
 
 export default function SqliteViewer({ payload, canEdit }: Props) {
+  const { t } = useI18n();
   const [overview, setOverview] = useState<SqliteOverviewInfo | null>(payload.overview ?? null);
   const [activeTab, setActiveTab] = useState<WorkbenchTab>('overview');
   const [activeTable, setActiveTable] = useState<string | null>(payload.overview?.tables[0]?.name ?? null);
@@ -215,7 +218,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
             setSqlResult(msg.data);
             setSqlError(null);
           } else {
-            setSqlError(msg.error ?? (msg.cancelled ? 'Đã hủy truy vấn.' : 'Lỗi SQL.'));
+            setSqlError(msg.error ?? (msg.cancelled ? t('sqlite.sqlCancelled') : t('sqlite.sqlError')));
           }
           break;
         case 'sqliteMutationResult':
@@ -226,7 +229,10 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
           } else {
             setMutationBanner({
               kind: 'ok',
-              text: `Đã thực hiện ${msg.op} (ảnh hưởng: ${Math.max(msg.rowsModified, msg.totalChangesDelta)}). Bấm Ctrl+S để lưu xuống file.`,
+              text: t('sqlite.mutationOk', {
+                op: msg.op,
+                count: Math.max(msg.rowsModified, msg.totalChangesDelta),
+              }),
             });
             if (activeTable) {
               if (msg.op === 'dropTable' && activeTable) {
@@ -251,7 +257,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
             setIntegrity(msg.data);
             setIntegrityError(null);
           } else {
-            setIntegrityError(msg.error ?? 'Kiểm tra toàn vẹn thất bại.');
+            setIntegrityError(msg.error ?? t('sqlite.integrityFailed'));
           }
           break;
         case 'sqliteErdResult':
@@ -260,7 +266,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
             setErdData(msg.data);
             setErdError(null);
           } else {
-            setErdError(msg.error ?? 'Không tải được sơ đồ ERD.');
+            setErdError(msg.error ?? t('sqlite.erdFailed'));
           }
           break;
         case 'sqliteTriggerInvalidated':
@@ -269,7 +275,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
       }
     });
     return unsub;
-  }, [activeTable, browseOffset, browseFilter, sortCol, sortAsc]);
+  }, [activeTable, browseOffset, browseFilter, sortCol, sortAsc, t]);
 
   const currentWritableOps = useMemo(() => {
     if (!canEdit || !structure) {
@@ -342,14 +348,14 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
       setEditingCell(null);
       return;
     }
-    const err = validateBrowserCell(editingCell.val, colMeta, editingCell.isNull);
+    const err = validateBrowserCell(editingCell.val, colMeta, editingCell.isNull, t);
     if (err) {
       setMutationBanner({ kind: 'err', text: err });
       return;
     }
     const loc = buildRowLocator(row);
     if (!loc) {
-      setMutationBanner({ kind: 'err', text: 'Không xác định được khóa dòng (rowid/PK) để cập nhật.' });
+      setMutationBanner({ kind: 'err', text: t('sqlite.noRowLocator') });
       return;
     }
     getVsCodeApi().postMessage({
@@ -386,11 +392,11 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
     for (const c of structure.columns) {
       const d = insertDraft[c.name];
       if (!d || d.useDefault) continue;
-      const err = validateBrowserCell(d.raw, c, d.isNull);
+      const err = validateBrowserCell(d.raw, c, d.isNull, t);
       if (err) errs[c.name] = err;
     }
     return errs;
-  }, [insertDraft, structure]);
+  }, [insertDraft, structure, t]);
 
   const submitInsertRow = () => {
     if (!structure || Object.keys(insertErrors).length > 0) return;
@@ -406,7 +412,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
 
   const deleteSelectedRows = () => {
     if (!browseData || selectedRows.size === 0 || !currentWritableOps.canDelete) return;
-    if (!window.confirm(`Xóa ${selectedRows.size} dòng đã chọn khỏi "${browseData.name}"?`)) return;
+    if (!window.confirm(t('sqlite.deleteRowsConfirm', { count: selectedRows.size, table: browseData.name }))) return;
     if (!browseData.isWithoutRowid && browseData.objectType === 'table' && browseData.hasRowidColumn) {
       const rowidIdx = browseData.columns.indexOf(ROWID_ALIAS);
       const rowids = Array.from(selectedRows)
@@ -510,7 +516,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
         defaultValue: c.defaultValue.trim() || undefined,
       }));
     if (!cleanName || cols.length === 0) {
-      setMutationBanner({ kind: 'err', text: 'Nhập tên bảng và ít nhất 1 cột.' });
+      setMutationBanner({ kind: 'err', text: t('sqlite.createTableNeedName') });
       return;
     }
     getVsCodeApi().postMessage({
@@ -541,7 +547,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
   };
 
   const dropTable = (name: string) => {
-    if (!window.confirm(`Xóa vĩnh viễn bảng "${name}"? (Chưa ghi file cho tới khi Save)`)) return;
+    if (!window.confirm(t('sqlite.dropTableConfirm', { name }))) return;
     getVsCodeApi().postMessage({
       type: 'sqliteAlterStructure',
       alter: { action: 'dropTable', table: name, ifExists: true },
@@ -550,7 +556,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
 
   const dropColumn = (colName: string) => {
     if (!structure) return;
-    if (!window.confirm(`Xóa cột "${colName}" khỏi "${structure.name}"?`)) return;
+    if (!window.confirm(t('sqlite.dropColConfirm', { col: colName, table: structure.name }))) return;
     getVsCodeApi().postMessage({
       type: 'sqliteAlterStructure',
       alter: { action: 'dropColumn', table: structure.name, column: colName },
@@ -561,7 +567,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
     return (
       <div className="ufv-center-state">
         <div className="ufv-error-box">
-          <strong>Database vượt giới hạn 500 MB WASM</strong>
+          <strong>{t('sqlite.overWasmCap')}</strong>
           <p>{payload.headerSummary}</p>
         </div>
       </div>
@@ -578,29 +584,29 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
           </div>
           {canEdit && (
             <button className="ufv-btn ufv-btn-primary" onClick={() => setShowCreateTableModal(true)}>
-              + Bảng
+              {t('sqlite.addTableBtn')}
             </button>
           )}
         </div>
 
         <div className="ufv-db-object-list">
-          {(overview?.tables ?? []).map((t) => (
+          {(overview?.tables ?? []).map((tItem) => (
             <button
-              key={t.name}
-              className={`ufv-db-obj-btn ${activeTable === t.name ? 'ufv-db-obj-active' : ''}`}
-              onClick={() => selectTable(t.name, activeTab === 'overview')}
+              key={tItem.name}
+              className={`ufv-db-obj-btn ${activeTable === tItem.name ? 'ufv-db-obj-active' : ''}`}
+              onClick={() => selectTable(tItem.name, activeTab === 'overview')}
             >
               <span className="ufv-db-obj-main">
-                <span className={`ufv-kind-tag ${t.type === 'view' ? 'ufv-kind-view' : 'ufv-kind-table'}`}>
-                  {t.type === 'view' ? 'V' : 'T'}
+                <span className={`ufv-kind-tag ${tItem.type === 'view' ? 'ufv-kind-view' : 'ufv-kind-table'}`}>
+                  {tItem.type === 'view' ? 'V' : 'T'}
                 </span>
-                <span className="ufv-db-obj-name">{t.name}</span>
+                <span className="ufv-db-obj-name">{tItem.name}</span>
               </span>
-              <span className="ufv-meta-muted">{t.rowCount >= 0 ? t.rowCount : '?'}</span>
+              <span className="ufv-meta-muted">{tItem.rowCount >= 0 ? tItem.rowCount : '?'}</span>
             </button>
           ))}
           {overview && overview.tables.length === 0 && (
-            <p className="ufv-meta-muted ufv-db-empty">Chưa có bảng hay view nào.</p>
+            <p className="ufv-meta-muted ufv-db-empty">{t('sqlite.noTables')}</p>
           )}
         </div>
       </aside>
@@ -611,21 +617,21 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
             className={`ufv-db-tab ${activeTab === 'overview' ? 'ufv-db-tab-active' : ''}`}
             onClick={() => setActiveTab('overview')}
           >
-            Overview
+            {t('common.overview')}
           </button>
           <button
             className={`ufv-db-tab ${activeTab === 'structure' ? 'ufv-db-tab-active' : ''}`}
             onClick={() => setActiveTab('structure')}
             disabled={!activeTable}
           >
-            Structure
+            {t('common.structure')}
           </button>
           <button
             className={`ufv-db-tab ${activeTab === 'browse' ? 'ufv-db-tab-active' : ''}`}
             onClick={() => setActiveTab('browse')}
             disabled={!activeTable}
           >
-            Browse{activeTable ? `: ${activeTable}` : ''}
+            {t('common.browse')}{activeTable ? `: ${activeTable}` : ''}
           </button>
           <button
             className={`ufv-db-tab ${activeTab === 'erd' ? 'ufv-db-tab-active' : ''}`}
@@ -646,7 +652,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
           </button>
           <span className="ufv-spacer" />
           <span className={`ufv-badge ${canEdit ? 'ufv-badge-warn' : ''}`}>
-            {canEdit ? '✏ Edit Mode' : '🔒 PRAGMA query_only = ON'}
+            {canEdit ? t('sqlite.editModeBadge') : t('sqlite.queryOnlyBadge')}
           </span>
         </nav>
 
@@ -660,7 +666,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                 runBrowseRefresh();
               }}
             >
-              Tải lại
+              {t('app.reloadBtn')}
             </button>
             <button className="ufv-btn ufv-btn-ghost" onClick={() => setTriggerBanner(null)}>
               ✕
@@ -681,41 +687,41 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
           <div className="ufv-db-scroll">
             <div className="ufv-db-stats-grid">
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">SQLite Engine</span>
+                <span className="ufv-stat-label">{t('sqlite.statEngine')}</span>
                 <strong className="ufv-stat-val">{overview?.sqliteVersion ?? '—'}</strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">Tables / Views</span>
+                <span className="ufv-stat-label">{t('sqlite.statTablesViews')}</span>
                 <strong className="ufv-stat-val">
                   {overview ? `${overview.tableCount} / ${overview.viewCount}` : '—'}
                 </strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">Indexes / Triggers</span>
+                <span className="ufv-stat-label">{t('sqlite.statIndexesTriggers')}</span>
                 <strong className="ufv-stat-val">
                   {overview ? `${overview.indexCount} / ${overview.triggerCount}` : '—'}
                 </strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">File Size</span>
+                <span className="ufv-stat-label">{t('sqlite.statFileSize')}</span>
                 <strong className="ufv-stat-val">{formatBytes(payload.fileSize)}</strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">Encoding</span>
+                <span className="ufv-stat-label">{t('sqlite.statEncoding')}</span>
                 <strong className="ufv-stat-val">{overview?.encoding ?? '—'}</strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">Journal Mode</span>
+                <span className="ufv-stat-label">{t('sqlite.statJournal')}</span>
                 <strong className="ufv-stat-val">{overview?.journalMode ?? '—'}</strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">Page Size / Count</span>
+                <span className="ufv-stat-label">{t('sqlite.statPages')}</span>
                 <strong className="ufv-stat-val">
                   {overview ? `${overview.pageSize} B × ${overview.pageCount}` : '—'}
                 </strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">user_version / schema</span>
+                <span className="ufv-stat-label">{t('sqlite.statVersions')}</span>
                 <strong className="ufv-stat-val">
                   {overview ? `${overview.userVersion} / ${overview.schemaVersion}` : '—'}
                 </strong>
@@ -724,16 +730,16 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
 
             <section className="ufv-info-card ufv-db-section">
               <div className="ufv-db-section-head">
-                <strong>Kiểm tra toàn vẹn &amp; Khóa ngoại</strong>
+                <strong>{t('sqlite.integritySection')}</strong>
                 <button className="ufv-btn ufv-btn-primary" onClick={runIntegrity} disabled={integrityLoading}>
-                  {integrityLoading ? 'Đang kiểm tra…' : 'Run Integrity & FK Check'}
+                  {integrityLoading ? t('sqlite.integrityChecking') : t('sqlite.integrityRunBtn')}
                 </button>
               </div>
               {integrityError && <div className="ufv-error-box">{integrityError}</div>}
               {integrity && (
                 <div className="ufv-db-integrity">
                   <div className={`ufv-badge ${integrity.ok ? 'ufv-badge-ok' : 'ufv-badge-warn'}`}>
-                    {integrity.ok ? '✓ Database OK (0 lỗi)' : '⚠ Phát hiện vấn đề toàn vẹn / FK'}
+                    {integrity.ok ? t('sqlite.integrityOk') : t('sqlite.integrityWarn')}
                   </div>
                   <div className="ufv-meta-muted">
                     PRAGMA integrity_check: {integrity.integrityMessages.join(', ')}
@@ -780,10 +786,10 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                 {canEdit && structure.objectType === 'table' && (
                   <>
                     <button className="ufv-btn ufv-btn-primary" onClick={() => setShowAddColModal(true)}>
-                      + Cột
+                      {t('sqlite.addColBtn')}
                     </button>
                     <button className="ufv-btn ufv-btn-danger" onClick={() => dropTable(structure.name)}>
-                      Xóa bảng
+                      {t('sqlite.dropTableBtn')}
                     </button>
                   </>
                 )}
@@ -793,7 +799,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
             {structure.objectType === 'view' && (
               <div className="ufv-banner ufv-banner-info">
                 <span>
-                  VIEW chỉ đọc mặc định — quyền ghi qua INSTEAD OF trigger:{' '}
+                  {t('sqlite.viewTriggerInfo')}{' '}
                   INSERT {structure.writableOps.canInsert ? '✓' : '✕'} ·{' '}
                   UPDATE {structure.writableOps.canUpdate ? '✓' : '✕'} ·{' '}
                   DELETE {structure.writableOps.canDelete ? '✓' : '✕'}
@@ -802,16 +808,16 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
             )}
 
             <div className="ufv-info-card ufv-db-section">
-              <h4>Cột ({structure.columns.length})</h4>
+              <h4>{t('common.columns', { count: structure.columns.length })}</h4>
               <table className="ufv-table ufv-db-mini-table">
                 <thead>
                   <tr>
                     <th>#</th>
-                    <th>Tên cột</th>
-                    <th>Kiểu</th>
-                    <th>Ràng buộc</th>
-                    <th>Default</th>
-                    {canEdit && structure.objectType === 'table' && <th>Thao tác</th>}
+                    <th>{t('sqlite.colName')}</th>
+                    <th>{t('sqlite.colType')}</th>
+                    <th>{t('sqlite.colConstraints')}</th>
+                    <th>{t('sqlite.colDefault')}</th>
+                    {canEdit && structure.objectType === 'table' && <th>{t('sqlite.colActions')}</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -834,9 +840,9 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                             className="ufv-btn ufv-btn-danger"
                             onClick={() => dropColumn(c.name)}
                             disabled={c.pk > 0}
-                            title={c.pk > 0 ? 'Không xóa trực tiếp cột PK' : 'Xóa cột'}
+                            title={c.pk > 0 ? t('sqlite.pkDropDisabled') : t('sqlite.dropColTitle')}
                           >
-                            Xóa
+                            {t('common.delete')}
                           </button>
                         </td>
                       )}
@@ -848,12 +854,12 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
 
             {structure.foreignKeys.length > 0 && (
               <div className="ufv-info-card ufv-db-section">
-                <h4>Foreign Keys ({structure.foreignKeys.length})</h4>
+                <h4>{t('common.foreignKeys', { count: structure.foreignKeys.length })}</h4>
                 <table className="ufv-table ufv-db-mini-table">
                   <thead>
                     <tr>
-                      <th>Cột gốc</th>
-                      <th>Tham chiếu</th>
+                      <th>{t('sqlite.fkFrom')}</th>
+                      <th>{t('sqlite.fkRef')}</th>
                       <th>ON UPDATE</th>
                       <th>ON DELETE</th>
                     </tr>
@@ -876,14 +882,14 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
 
             {structure.indexes.length > 0 && (
               <div className="ufv-info-card ufv-db-section">
-                <h4>Indexes ({structure.indexes.length})</h4>
+                <h4>{t('common.indexes', { count: structure.indexes.length })}</h4>
                 <table className="ufv-table ufv-db-mini-table">
                   <thead>
                     <tr>
-                      <th>Tên</th>
-                      <th>Unique</th>
-                      <th>Cột</th>
-                      <th>Origin</th>
+                      <th>{t('sqlite.idxName')}</th>
+                      <th>{t('sqlite.idxUnique')}</th>
+                      <th>{t('sqlite.idxCols')}</th>
+                      <th>{t('sqlite.idxOrigin')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -902,7 +908,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
 
             {structure.triggers.length > 0 && (
               <div className="ufv-info-card ufv-db-section">
-                <h4>Triggers ({structure.triggers.length})</h4>
+                <h4>{t('common.triggers', { count: structure.triggers.length })}</h4>
                 {structure.triggers.map((tr) => (
                   <div key={tr.name} className="ufv-db-ddl-block">
                     <strong>{tr.name}</strong>
@@ -913,8 +919,8 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
             )}
 
             <div className="ufv-info-card ufv-db-section">
-              <h4>DDL gốc</h4>
-              <pre className="ufv-code-pre ufv-enc-pre">{structure.ddl ?? '(Không có DDL)'}</pre>
+              <h4>{t('common.rawDdl')}</h4>
+              <pre className="ufv-code-pre ufv-enc-pre">{structure.ddl ?? t('common.noDdl')}</pre>
             </div>
           </div>
         )}
@@ -924,7 +930,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
             <div className="ufv-sheet-bar">
               <input
                 className="ufv-input ufv-search-input"
-                placeholder="Lọc dữ liệu…"
+                placeholder={t('sqlite.filterPlaceholder')}
                 value={browseFilter}
                 onChange={(e) => setBrowseFilter(e.target.value)}
                 onKeyDown={(e) => {
@@ -932,25 +938,25 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                 }}
               />
               <button className="ufv-btn" onClick={() => runBrowseRefresh(0, browseFilter)}>
-                Lọc
+                {t('common.filter')}
               </button>
               {currentWritableOps.canInsert && (
                 <button className="ufv-btn ufv-btn-primary" onClick={openInsertDialog}>
-                  + Thêm dòng
+                  {t('sqlite.addRowBtn')}
                 </button>
               )}
               {currentWritableOps.canDelete && selectedRows.size > 0 && (
                 <button className="ufv-btn ufv-btn-danger" onClick={deleteSelectedRows}>
-                  Xóa ({selectedRows.size})
+                  {t('sqlite.deleteSelectedBtn', { count: selectedRows.size })}
                 </button>
               )}
-              <button className="ufv-btn" onClick={copyBrowseMarkdown} title="Copy Safe Markdown (Untrusted Data Fence)">
-                Copy Safe MD
+              <button className="ufv-btn" onClick={copyBrowseMarkdown} title={t('sqlite.copySafeMdTitle')}>
+                {t('common.copySafeMd')}
               </button>
               <span className="ufv-spacer" />
               <span className="ufv-meta-muted">
                 {browseData.totalRows === 0
-                  ? '0 dòng'
+                  ? t('sqlite.zeroRows')
                   : `${browseData.offset + 1}–${browseData.offset + browseData.rows.length} / ${browseData.totalRows}`}
               </span>
               <button
@@ -958,20 +964,20 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                 disabled={browseData.offset === 0}
                 onClick={() => runBrowseRefresh(Math.max(0, browseData.offset - 200))}
               >
-                ‹ Prev
+                ‹ {t('common.prev')}
               </button>
               <button
                 className="ufv-btn"
                 disabled={!browseData.truncated}
                 onClick={() => runBrowseRefresh(browseData.offset + 200)}
               >
-                Next ›
+                {t('common.next')} ›
               </button>
             </div>
 
             {browseData.objectType === 'view' && !currentWritableOps.canUpdate && !currentWritableOps.canInsert && (
               <div className="ufv-banner ufv-banner-info">
-                <span>VIEW không có INSTEAD OF trigger — chế độ Browse chỉ đọc.</span>
+                <span>{t('sqlite.viewReadOnlyBanner')}</span>
               </div>
             )}
 
@@ -1023,7 +1029,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                                 isNull: rawVal === null || rawVal === undefined,
                               });
                             }}
-                            title={currentWritableOps.canUpdate ? 'Double-click để sửa' : undefined}
+                            title={currentWritableOps.canUpdate ? t('sqlite.doubleClickEdit') : undefined}
                           >
                             {isEditing ? (
                               <div className="ufv-inline-edit-wrap">
@@ -1067,7 +1073,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                   {browseData.rows.length === 0 && (
                     <tr>
                       <td colSpan={visibleColumns.length + 2} className="ufv-meta-muted">
-                        Không có dòng nào.
+                        {t('sqlite.emptyRows')}
                       </td>
                     </tr>
                   )}
@@ -1080,7 +1086,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
         {activeTab === 'erd' && (
           <div className="ufv-db-browse">
             {erdLoading && !erdData && (
-              <div className="ufv-center-state">Đang tạo sơ đồ quan hệ bảng (ERD)…</div>
+              <div className="ufv-center-state">{t('sqlite.erdLoading')}</div>
             )}
             {erdError && <div className="ufv-error-box">{erdError}</div>}
             {erdData && (
@@ -1107,21 +1113,23 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                   applySqlSuggestion(sqlSuggestions[0].label);
                 }
               }}
-              placeholder={
-                canEdit
-                  ? 'Chạy SQL (Ctrl+Enter · Tab để chèn gợi ý · tối đa 500 dòng)…'
-                  : 'Chạy SQL chỉ đọc (PRAGMA query_only = ON · Ctrl+Enter · Tab chèn gợi ý)…'
-              }
+              placeholder={canEdit ? t('sqlite.sqlPlaceholderEdit') : t('sqlite.sqlPlaceholderView')}
             />
             {sqlSuggestions.length > 0 && (
               <div className="ufv-sql-ac-bar">
-                <span className="ufv-meta-muted">Gợi ý (Tab):</span>
+                <span className="ufv-meta-muted">{t('sqlite.sqlSuggestionsLabel')}</span>
                 {sqlSuggestions.map((s) => (
                   <button
                     key={`${s.kind}_${s.label}`}
                     className="ufv-btn ufv-btn-ghost"
                     onClick={() => applySqlSuggestion(s.label)}
-                    title={s.kind === 'table' ? 'Bảng/View' : s.kind === 'col' ? 'Cột' : 'Từ khóa SQL'}
+                    title={
+                      s.kind === 'table'
+                        ? t('sqlite.kindTable')
+                        : s.kind === 'col'
+                          ? t('sqlite.kindCol')
+                          : t('sqlite.kindKw')
+                    }
                   >
                     {s.kind === 'table' ? '⊞ ' : s.kind === 'col' ? '◦ ' : ''}
                     {s.label}
@@ -1131,11 +1139,11 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
             )}
             <div className="ufv-sheet-bar">
               <button className="ufv-btn ufv-btn-primary" onClick={runSqlQuery} disabled={sqlRunning}>
-                {sqlRunning ? 'Đang chạy…' : '▶ Run SQL (Ctrl+Enter)'}
+                {sqlRunning ? t('sqlite.sqlRunning') : t('sqlite.sqlRunBtn')}
               </button>
               {sqlRunning && (
                 <button className="ufv-btn ufv-btn-danger" onClick={cancelSqlQuery}>
-                  ■ Cancel
+                  {t('sqlite.sqlCancelBtn')}
                 </button>
               )}
               {sqlHistory.length > 0 && (
@@ -1145,9 +1153,9 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                   onChange={(e) => {
                     if (e.target.value) setSqlInput(e.target.value);
                   }}
-                  title="Lịch sử truy vấn SQL trong phiên"
+                  title={t('sqlite.sqlHistoryTitle')}
                 >
-                  <option value="">Lịch sử ({sqlHistory.length})…</option>
+                  <option value="">{t('sqlite.sqlHistoryOption', { count: sqlHistory.length })}</option>
                   {sqlHistory.map((h, i) => (
                     <option key={i} value={h}>
                       {h.replace(/\s+/g, ' ').slice(0, 64)}
@@ -1155,13 +1163,15 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                   ))}
                 </select>
               )}
-              <span className="ufv-badge">Cap: 500 dòng</span>
+              <span className="ufv-badge">{t('sqlite.sqlCapBadge')}</span>
               {sqlResult?.truncated && (
-                <span className="ufv-badge ufv-badge-warn">Đã cắt ở 500 dòng đầu</span>
+                <span className="ufv-badge ufv-badge-warn">{t('sqlite.sqlTruncatedBadge')}</span>
               )}
               {sqlResult && sqlResult.rows.length === 0 && (
                 <span className="ufv-meta-muted">
-                  Ảnh hưởng: {Math.max(sqlResult.rowsModified, sqlResult.totalChangesDelta)} dòng
+                  {t('sqlite.sqlAffected', {
+                    count: Math.max(sqlResult.rowsModified, sqlResult.totalChangesDelta),
+                  })}
                 </span>
               )}
             </div>
@@ -1198,7 +1208,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                 </table>
               ) : (
                 <p className="ufv-meta-muted ufv-db-empty">
-                  Chạy câu lệnh SQL để xem kết quả. Truy vấn chạy trong Worker riêng nên có thể Cancel bất kỳ lúc nào.
+                  {t('sqlite.sqlEmptyHint')}
                 </p>
               )}
             </div>
@@ -1209,7 +1219,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
       {showInsertModal && structure && (
         <div className="ufv-modal-backdrop" onClick={() => setShowInsertModal(false)}>
           <div className="ufv-modal" onClick={(e) => e.stopPropagation()}>
-            <h3 className="ufv-modal-title">+ Thêm dòng vào "{structure.name}"</h3>
+            <h3 className="ufv-modal-title">{t('sqlite.insertModalTitle', { table: structure.name })}</h3>
             <div className="ufv-form-grid">
               {structure.columns.map((c) => {
                 const d = insertDraft[c.name] ?? { raw: '', isNull: false, useDefault: false };
@@ -1230,7 +1240,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                         className="ufv-input ufv-grow"
                         disabled={d.isNull || d.useDefault}
                         value={d.raw}
-                        placeholder={d.useDefault ? '(Dùng DEFAULT / AUTO)' : d.isNull ? 'NULL' : ''}
+                        placeholder={d.useDefault ? t('sqlite.useDefaultPlaceholder') : d.isNull ? 'NULL' : ''}
                         onChange={(e) =>
                           setInsertDraft({
                             ...insertDraft,
@@ -1273,14 +1283,14 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
             </div>
             <div className="ufv-modal-actions">
               <button className="ufv-btn" onClick={() => setShowInsertModal(false)}>
-                Hủy
+                {t('common.cancel')}
               </button>
               <button
                 className="ufv-btn ufv-btn-primary"
                 disabled={Object.keys(insertErrors).length > 0}
                 onClick={submitInsertRow}
               >
-                Thêm dòng
+                {t('sqlite.insertSubmitBtn')}
               </button>
             </div>
           </div>
@@ -1290,14 +1300,14 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
       {showCreateTableModal && (
         <div className="ufv-modal-backdrop" onClick={() => setShowCreateTableModal(false)}>
           <div className="ufv-modal" onClick={(e) => e.stopPropagation()}>
-            <h3 className="ufv-modal-title">+ Tạo bảng mới</h3>
+            <h3 className="ufv-modal-title">{t('sqlite.createTableTitle')}</h3>
             <div className="ufv-form-row">
-              <label className="ufv-form-label">Tên bảng</label>
+              <label className="ufv-form-label">{t('sqlite.tableNameLabel')}</label>
               <input
                 className="ufv-input"
                 value={newTableName}
                 onChange={(e) => setNewTableName(e.target.value)}
-                placeholder="vd: users"
+                placeholder={t('sqlite.tableNamePlaceholder')}
               />
             </div>
             <label className="ufv-null-toggle ufv-db-check">
@@ -1313,7 +1323,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                 <div key={idx} className="ufv-col-draft-row">
                   <input
                     className="ufv-input"
-                    placeholder="Tên cột"
+                    placeholder={t('sqlite.colNamePlaceholder')}
                     value={col.name}
                     onChange={(e) => {
                       const next = [...newCols];
@@ -1330,9 +1340,9 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                       setNewCols(next);
                     }}
                   >
-                    {SQLITE_TYPES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
+                    {SQLITE_TYPES.map((tp) => (
+                      <option key={tp} value={tp}>
+                        {tp}
                       </option>
                     ))}
                   </select>
@@ -1379,14 +1389,14 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                 ])
               }
             >
-              + Thêm cột
+              {t('sqlite.addColDraftBtn')}
             </button>
             <div className="ufv-modal-actions">
               <button className="ufv-btn" onClick={() => setShowCreateTableModal(false)}>
-                Hủy
+                {t('common.cancel')}
               </button>
               <button className="ufv-btn ufv-btn-primary" onClick={submitCreateTable}>
-                Tạo bảng
+                {t('sqlite.createTableSubmit')}
               </button>
             </div>
           </div>
@@ -1396,11 +1406,11 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
       {showAddColModal && structure && (
         <div className="ufv-modal-backdrop" onClick={() => setShowAddColModal(false)}>
           <div className="ufv-modal ufv-modal-sm" onClick={(e) => e.stopPropagation()}>
-            <h3 className="ufv-modal-title">+ Thêm cột vào "{structure.name}"</h3>
+            <h3 className="ufv-modal-title">{t('sqlite.addColModalTitle', { table: structure.name })}</h3>
             <div className="ufv-form-grid">
               <input
                 className="ufv-input"
-                placeholder="Tên cột mới"
+                placeholder={t('sqlite.newColPlaceholder')}
                 value={addColDraft.name}
                 onChange={(e) => setAddColDraft({ ...addColDraft, name: e.target.value })}
               />
@@ -1409,15 +1419,15 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                 value={addColDraft.type}
                 onChange={(e) => setAddColDraft({ ...addColDraft, type: e.target.value })}
               >
-                {SQLITE_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
+                {SQLITE_TYPES.map((tp) => (
+                  <option key={tp} value={tp}>
+                    {tp}
                   </option>
                 ))}
               </select>
               <input
                 className="ufv-input"
-                placeholder="DEFAULT (tùy chọn, vd: 'abc' hoặc 0)"
+                placeholder={t('sqlite.defaultOptionalPlaceholder')}
                 value={addColDraft.defaultValue}
                 onChange={(e) => setAddColDraft({ ...addColDraft, defaultValue: e.target.value })}
               />
@@ -1432,10 +1442,10 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
             </div>
             <div className="ufv-modal-actions">
               <button className="ufv-btn" onClick={() => setShowAddColModal(false)}>
-                Hủy
+                {t('common.cancel')}
               </button>
               <button className="ufv-btn ufv-btn-primary" onClick={submitAddColumn}>
-                Thêm cột
+                {t('sqlite.addColSubmit')}
               </button>
             </div>
           </div>

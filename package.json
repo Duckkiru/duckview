@@ -1,8 +1,8 @@
 {
   "name": "duckview",
   "displayName": "DuckView",
-  "description": "Xem, sửa và xuất Markdown an toàn cho Excel, Word, PowerPoint, PDF, SQLite, Archive, EPUB, Media, Font, Email, Cert và mọi file nhị phân ngay trong Antigravity IDE, VS Code, Cursor & Windsurf.",
-  "version": "0.5.3",
+  "description": "%extension.description%",
+  "version": "0.5.4",
   "publisher": "duckkiru",
   "author": {
     "name": "Duckkiru",
@@ -39,7 +39,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Disables external local binaries (LibreOffice, FFmpeg, 7-Zip/unrar) in untrusted workspaces while keeping offline sandboxed viewers available."
+      "description": "%untrustedWorkspaces.description%"
     }
   },
   "activationEvents": [
@@ -54,7 +54,7 @@
     "customEditors": [
       {
         "viewType": "universalViewer.editor",
-        "displayName": "DuckView",
+        "displayName": "%editor.primary.displayName%",
         "priority": "default",
         "selector": [
           {
@@ -214,7 +214,7 @@
       },
       {
         "viewType": "universalViewer.optionEditor",
-        "displayName": "DuckView",
+        "displayName": "%editor.primary.displayName%",
         "priority": "option",
         "selector": [
           {
@@ -248,7 +248,7 @@
       },
       {
         "viewType": "universalViewer.hexEditor",
-        "displayName": "DuckView Hex Viewer",
+        "displayName": "%editor.hex.displayName%",
         "priority": "option",
         "selector": [
           {
@@ -260,17 +260,17 @@
     "commands": [
       {
         "command": "universalViewer.openWith",
-        "title": "DuckView: Mở file bằng DuckView",
+        "title": "%command.openWith.title%",
         "icon": "$(file-media)"
       },
       {
         "command": "universalViewer.openAsHex",
-        "title": "DuckView: Mở dạng Hex",
+        "title": "%command.openAsHex.title%",
         "icon": "$(file-binary)"
       },
       {
         "command": "universalViewer.extractMarkdown",
-        "title": "DuckView: Trích Safe Markdown (AI-Ready)",
+        "title": "%command.extractMarkdown.title%",
         "icon": "$(markdown)"
       }
     ],
@@ -291,42 +291,42 @@
       ]
     },
     "configuration": {
-      "title": "DuckView",
+      "title": "%config.title%",
       "properties": {
         "universalViewer.limits.maxConcurrentOpens": {
           "type": "number",
           "default": 8,
           "minimum": 1,
           "maximum": 32,
-          "description": "Maximum number of files parsed or held active concurrently."
+          "description": "%config.maxConcurrentOpens.description%"
         },
         "universalViewer.limits.totalMemoryBudgetMb": {
           "type": "number",
           "default": 1024,
           "minimum": 128,
           "maximum": 8192,
-          "description": "Estimated global RAM budget across open viewers, workers, and caches (MB)."
+          "description": "%config.totalMemoryBudgetMb.description%"
         },
         "universalViewer.limits.workerMaxHeapMb": {
           "type": "number",
           "default": 256,
           "minimum": 64,
           "maximum": 512,
-          "description": "V8 maxOldGenerationSizeMb per worker thread (limits V8 heap only, not OS sandbox)."
+          "description": "%config.workerMaxHeapMb.description%"
         },
         "universalViewer.limits.maxZipRatio": {
           "type": "number",
           "default": 100,
           "minimum": 10,
           "maximum": 1000,
-          "description": "Maximum allowed uncompressed/compressed ratio before blocking as an archive bomb."
+          "description": "%config.maxZipRatio.description%"
         },
         "universalViewer.limits.maxCellDisplayChars": {
           "type": "number",
           "default": 2000,
           "minimum": 100,
           "maximum": 50000,
-          "description": "Maximum characters rendered inline per spreadsheet cell before truncation."
+          "description": "%config.maxCellDisplayChars.description%"
         },
         "universalViewer.ui.theme": {
           "type": "string",
@@ -336,32 +336,42 @@
             "dark"
           ],
           "default": "auto",
-          "description": "Color theme for DuckView webviews: auto (follow IDE), light, or dark."
+          "description": "%config.ui.theme.description%"
+        },
+        "universalViewer.ui.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "en",
+            "vi"
+          ],
+          "default": "auto",
+          "description": "%config.ui.language.description%"
         },
         "universalViewer.ui.confirmBeforeEdit": {
           "type": "boolean",
           "default": true,
-          "description": "Ask for confirmation once per tab when switching from Read-Only (Xem) mode to Edit (Sửa) mode."
+          "description": "%config.ui.confirmBeforeEdit.description%"
         },
         "universalViewer.save.createBackup": {
           "type": "boolean",
           "default": true,
-          "description": "Create a one-time .bak backup copy before overwriting a file during an editing session (in addition to atomic temp-file swap)."
+          "description": "%config.save.createBackup.description%"
         },
         "universalViewer.tools.libreOfficePath": {
           "type": "string",
           "default": "",
-          "description": "Optional override path for LibreOffice soffice binary (only used in trusted workspaces)."
+          "description": "%config.tools.libreOfficePath.description%"
         },
         "universalViewer.tools.ffmpegPath": {
           "type": "string",
           "default": "",
-          "description": "Optional override path for FFmpeg binary (only used in trusted workspaces)."
+          "description": "%config.tools.ffmpegPath.description%"
         },
         "universalViewer.tools.sevenZipPath": {
           "type": "string",
           "default": "",
-          "description": "Optional override path for 7-Zip / unrar binary (only used in trusted workspaces)."
+          "description": "%config.tools.sevenZipPath.description%"
         }
       }
     }

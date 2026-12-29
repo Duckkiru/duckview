@@ -3,6 +3,7 @@
 
 import { useMemo, useState } from 'react';
 import type { SqlDumpPayload } from '../../core/protocol';
+import { useI18n } from '../i18n';
 import { getVsCodeApi } from '../vscodeApi';
 import ErdDesigner from './ErdDesigner';
 import type { ErdGraph } from './erdLayout';
@@ -21,6 +22,7 @@ function formatCell(val: unknown): string {
 }
 
 export default function SqlDumpViewer({ payload, onOpenText }: Props) {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<DumpTab>('overview');
   const [activeTableName, setActiveTableName] = useState<string | null>(payload.tables[0]?.name ?? null);
 
@@ -145,21 +147,21 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
             className={`ufv-db-tab ${activeTab === 'overview' ? 'ufv-db-tab-active' : ''}`}
             onClick={() => setActiveTab('overview')}
           >
-            Overview
+            {t('common.overview')}
           </button>
           <button
             className={`ufv-db-tab ${activeTab === 'structure' ? 'ufv-db-tab-active' : ''}`}
             onClick={() => setActiveTab('structure')}
             disabled={!activeTable}
           >
-            Structure
+            {t('common.structure')}
           </button>
           <button
             className={`ufv-db-tab ${activeTab === 'browse' ? 'ufv-db-tab-active' : ''}`}
             onClick={() => setActiveTab('browse')}
             disabled={!activeTable}
           >
-            Sample Rows{activeTable ? ` (${activeTable.sampleRows.length})` : ''}
+            {t('sqlDump.sampleRowsTab')}{activeTable ? ` (${activeTable.sampleRows.length})` : ''}
           </button>
           <button
             className={`ufv-db-tab ${activeTab === 'erd' ? 'ufv-db-tab-active' : ''}`}
@@ -172,12 +174,12 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
             className={`ufv-db-tab ${activeTab === 'source' ? 'ufv-db-tab-active' : ''}`}
             onClick={() => setActiveTab('source')}
           >
-            SQL Source
+            {t('sqlDump.sourceTab')}
           </button>
           <span className="ufv-spacer" />
           {onOpenText && (
             <button className="ufv-btn" onClick={onOpenText}>
-              Sửa dạng Text
+              {t('sqlDump.editAsText')}
             </button>
           )}
         </nav>
@@ -190,41 +192,41 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
 
             <div className="ufv-db-stats-grid">
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">Dialect / Engine</span>
+                <span className="ufv-stat-label">{t('sqlDump.dialectEngine')}</span>
                 <strong className="ufv-stat-val">{payload.serverVersion ?? dialectLabel}</strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">Dump Tool</span>
+                <span className="ufv-stat-label">{t('sqlDump.dumpTool')}</span>
                 <strong className="ufv-stat-val">{payload.dumpToolVersion ?? '—'}</strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">Database</span>
+                <span className="ufv-stat-label">{t('sqlDump.database')}</span>
                 <strong className="ufv-stat-val">{payload.databaseName ?? '—'}</strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">Charset / Encoding</span>
+                <span className="ufv-stat-label">{t('sqlDump.charsetEncoding')}</span>
                 <strong className="ufv-stat-val">
                   {[payload.charset, payload.encoding].filter(Boolean).join(' / ') || '—'}
                 </strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">Tables / Views</span>
+                <span className="ufv-stat-label">{t('sqlite.statTablesViews')}</span>
                 <strong className="ufv-stat-val">
                   {payload.tables.length} / {payload.views.length}
                 </strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">Indexes / Triggers</span>
+                <span className="ufv-stat-label">{t('sqlite.statIndexesTriggers')}</span>
                 <strong className="ufv-stat-val">
                   {payload.indexes.length} / {payload.triggers.length}
                 </strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">Statements Parsed</span>
+                <span className="ufv-stat-label">{t('sqlDump.statementsParsed')}</span>
                 <strong className="ufv-stat-val">{payload.statementCount}</strong>
               </div>
               <div className="ufv-stat-card">
-                <span className="ufv-stat-label">Scanned</span>
+                <span className="ufv-stat-label">{t('sqlDump.scanned')}</span>
                 <strong className="ufv-stat-val">
                   {(payload.totalBytesScanned / 1024).toFixed(1)} KB
                   {payload.scanTruncated ? ' (cap)' : ''}
@@ -234,39 +236,39 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
 
             {payload.tables.length > 0 && (
               <div className="ufv-info-card ufv-db-section">
-                <h4>Tổng quan các bảng</h4>
+                <h4>{t('sqlDump.tablesOverview')}</h4>
                 <table className="ufv-table ufv-db-mini-table">
                   <thead>
                     <tr>
-                      <th>Bảng</th>
-                      <th>Cột</th>
-                      <th>Primary Key</th>
-                      <th>Foreign Keys</th>
-                      <th>Engine</th>
-                      <th>Dòng INSERT</th>
+                      <th>{t('sqlDump.colTable')}</th>
+                      <th>{t('sqlDump.colCols')}</th>
+                      <th>{t('sqlDump.colPk')}</th>
+                      <th>{t('sqlDump.colFks')}</th>
+                      <th>{t('sqlDump.colEngine')}</th>
+                      <th>{t('sqlDump.colInsertRows')}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {payload.tables.map((t) => (
-                      <tr key={t.name}>
+                    {payload.tables.map((tRow) => (
+                      <tr key={tRow.name}>
                         <td>
                           <button
                             className="ufv-link-btn"
                             onClick={() => {
-                              setActiveTableName(t.name);
+                              setActiveTableName(tRow.name);
                               setActiveTab('structure');
                             }}
                           >
-                            {t.name}
+                            {tRow.name}
                           </button>
                         </td>
-                        <td>{t.columns.length}</td>
-                        <td>{t.primaryKey.join(', ') || '—'}</td>
-                        <td>{t.foreignKeys.length}</td>
-                        <td>{t.engine ?? '—'}</td>
+                        <td>{tRow.columns.length}</td>
+                        <td>{tRow.primaryKey.join(', ') || '—'}</td>
+                        <td>{tRow.foreignKeys.length}</td>
+                        <td>{tRow.engine ?? '—'}</td>
                         <td>
-                          {t.totalInsertedRowsSeen}
-                          {t.sampleTruncated ? '+' : ''}
+                          {tRow.totalInsertedRowsSeen}
+                          {tRow.sampleTruncated ? '+' : ''}
                         </td>
                       </tr>
                     ))}
@@ -288,15 +290,15 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
             </div>
 
             <div className="ufv-info-card ufv-db-section">
-              <h4>Cột ({activeTable.columns.length})</h4>
+              <h4>{t('common.columns', { count: activeTable.columns.length })}</h4>
               <table className="ufv-table ufv-db-mini-table">
                 <thead>
                   <tr>
-                    <th>Tên cột</th>
-                    <th>Kiểu</th>
-                    <th>Ràng buộc</th>
-                    <th>Default</th>
-                    <th>Ghi chú</th>
+                    <th>{t('sqlite.colName')}</th>
+                    <th>{t('sqlite.colType')}</th>
+                    <th>{t('sqlite.colConstraints')}</th>
+                    <th>{t('sqlite.colDefault')}</th>
+                    <th>{t('sqlDump.colComment')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -326,13 +328,13 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
 
             {activeTable.foreignKeys.length > 0 && (
               <div className="ufv-info-card ufv-db-section">
-                <h4>Quan hệ Khóa ngoại ({activeTable.foreignKeys.length})</h4>
+                <h4>{t('sqlDump.fkSection', { count: activeTable.foreignKeys.length })}</h4>
                 <table className="ufv-table ufv-db-mini-table">
                   <thead>
                     <tr>
-                      <th>Tên</th>
-                      <th>Cột gốc</th>
-                      <th>Tham chiếu</th>
+                      <th>{t('sqlite.idxName')}</th>
+                      <th>{t('sqlite.fkFrom')}</th>
+                      <th>{t('sqlite.fkRef')}</th>
                       <th>ON DELETE</th>
                       <th>ON UPDATE</th>
                     </tr>
@@ -356,14 +358,14 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
 
             {tableIndexes.length > 0 && (
               <div className="ufv-info-card ufv-db-section">
-                <h4>Indexes ({tableIndexes.length})</h4>
+                <h4>{t('common.indexes', { count: tableIndexes.length })}</h4>
                 <table className="ufv-table ufv-db-mini-table">
                   <thead>
                     <tr>
-                      <th>Tên</th>
-                      <th>Unique</th>
-                      <th>Cột</th>
-                      <th>Nguồn</th>
+                      <th>{t('sqlite.idxName')}</th>
+                      <th>{t('sqlite.idxUnique')}</th>
+                      <th>{t('sqlite.idxCols')}</th>
+                      <th>{t('sqlDump.idxSource')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -382,7 +384,7 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
 
             {tableTriggers.length > 0 && (
               <div className="ufv-info-card ufv-db-section">
-                <h4>Triggers ({tableTriggers.length})</h4>
+                <h4>{t('common.triggers', { count: tableTriggers.length })}</h4>
                 {tableTriggers.map((tr) => (
                   <div key={tr.name} className="ufv-db-ddl-block">
                     <strong>
@@ -395,7 +397,7 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
             )}
 
             <div className="ufv-info-card ufv-db-section">
-              <h4>DDL gốc</h4>
+              <h4>{t('common.rawDdl')}</h4>
               <pre className="ufv-code-pre ufv-enc-pre">{activeTable.rawDdl}</pre>
             </div>
           </div>
@@ -405,12 +407,15 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
           <div className="ufv-db-browse">
             <div className="ufv-sheet-bar">
               <span className="ufv-meta-muted">
-                Hiển thị {activeTable.sampleRows.length} / {activeTable.totalInsertedRowsSeen} dòng INSERT
-                {activeTable.sampleTruncated ? ' (đã cắt tối đa 200 dòng/bảng)' : ''}
+                {t('sqlDump.showingSample', {
+                  shown: activeTable.sampleRows.length,
+                  total: activeTable.totalInsertedRowsSeen,
+                })}
+                {activeTable.sampleTruncated ? t('sqlDump.sampleTruncated') : ''}
               </span>
               <span className="ufv-spacer" />
               <button className="ufv-btn" onClick={copyTableMd} disabled={activeTable.sampleRows.length === 0}>
-                Copy Safe MD
+                {t('common.copySafeMd')}
               </button>
             </div>
             <div className="ufv-table-wrap">
@@ -444,7 +449,7 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
                   {activeTable.sampleRows.length === 0 && (
                     <tr>
                       <td colSpan={activeTable.sampleColumns.length + 1} className="ufv-meta-muted">
-                        Không có câu lệnh INSERT nào cho bảng này.
+                        {t('sqlDump.noInserts')}
                       </td>
                     </tr>
                   )}

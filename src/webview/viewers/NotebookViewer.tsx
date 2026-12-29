@@ -3,17 +3,19 @@
 
 import DOMPurify from 'dompurify';
 import type { NotebookPayload } from '../../core/protocol';
+import { useI18n } from '../i18n';
 
 interface Props {
   payload: NotebookPayload;
 }
 
 export default function NotebookViewer({ payload }: Props) {
+  const { t } = useI18n();
   return (
     <div className="ufv-doc-container">
       <div className="ufv-sheet-bar">
-        <span className="ufv-badge">Kernel: {payload.kernel}</span>
-        <span className="ufv-meta-muted">{payload.cells.length} cells (read-only safe preview)</span>
+        <span className="ufv-badge">{t('nb.kernelBadge', { kernel: payload.kernel })}</span>
+        <span className="ufv-meta-muted">{t('nb.cellsCount', { count: payload.cells.length })}</span>
       </div>
 
       <div className="ufv-nb-list">

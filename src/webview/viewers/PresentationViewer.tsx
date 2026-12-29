@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from 'react';
 import type { PresentationPayload, PresentationSlide } from '../../core/protocol';
+import { useI18n } from '../i18n';
 import { getVsCodeApi } from '../vscodeApi';
 
 interface Props {
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export default function PresentationViewer({ payload, canEdit }: Props) {
+  const { t } = useI18n();
   const [slides, setSlides] = useState<PresentationSlide[]>(payload.slides);
   const [selected, setSelected] = useState(0);
   const [editMode, setEditMode] = useState(false);
@@ -54,7 +56,7 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
     const inserted: PresentationSlide = {
       index: selected + 2,
       title: `Slide ${slides.length + 1}`,
-      texts: ['New bullet point'],
+      texts: [t('pres.newBullet')],
       notes: '',
       images: [],
     };
@@ -110,17 +112,17 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
       <div className="ufv-present-overlay">
         <div className="ufv-sheet-bar">
           <span className="ufv-badge">
-            Present Mode · Slide {slide.index} / {slides.length} (← / → / Esc)
+            {t('pres.presentBadge', { idx: slide.index, total: slides.length })}
           </span>
           <div className="ufv-spacer" />
           <button className="ufv-btn" onClick={() => setSelected((i) => Math.max(0, i - 1))}>
-            Prev
+            {t('common.prev')}
           </button>
           <button className="ufv-btn" onClick={() => setSelected((i) => Math.min(slides.length - 1, i + 1))}>
-            Next
+            {t('common.next')}
           </button>
           <button className="ufv-btn ufv-btn-primary" onClick={() => setPresentMode(false)}>
-            Exit Present
+            {t('pres.exitPresent')}
           </button>
         </div>
         <div className="ufv-present-stage">
@@ -148,12 +150,12 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
         <div className="ufv-sheet-bar">
           {canEdit && (
             <button className="ufv-btn ufv-btn-primary" onClick={addSlide}>
-              + Slide
+              {t('pres.addSlideBtn')}
             </button>
           )}
           {slides.length > 0 && (
             <button className="ufv-btn" onClick={() => setPresentMode(true)}>
-              ▶ Present
+              {t('pres.presentBtn')}
             </button>
           )}
         </div>
@@ -162,10 +164,10 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
             className="ufv-btn"
             onClick={() => getVsCodeApi().postMessage({ type: 'requestLibreOfficeRender' })}
           >
-            Render PDF (LibreOffice)
+            {t('pres.renderLibreOffice')}
           </button>
         )}
-        <p className="ufv-badge">Slides: {slides.length}</p>
+        <p className="ufv-badge">{t('pres.slidesCount', { count: slides.length })}</p>
         {slides.map((s, idx) => (
           <button
             key={`${s.index}-${idx}`}
@@ -180,10 +182,10 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
       <main className="ufv-slide-stage">
         {!slide ? (
           <div className="ufv-center-state">
-            <p>No slides in presentation.</p>
+            <p>{t('pres.noSlides')}</p>
             {canEdit && (
               <button className="ufv-btn ufv-btn-primary" onClick={addSlide}>
-                + Create First Slide
+                {t('pres.createFirstSlide')}
               </button>
             )}
           </div>
@@ -191,17 +193,17 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
           <>
             <div className="ufv-sheet-bar">
               <button className="ufv-btn" disabled={selected <= 0} onClick={() => setSelected((i) => i - 1)}>
-                Prev
+                {t('common.prev')}
               </button>
               <span className="ufv-badge">
-                Slide {slide.index} / {slides.length}
+                {t('pres.slideBadge', { idx: slide.index, total: slides.length })}
               </span>
               <button
                 className="ufv-btn"
                 disabled={selected >= slides.length - 1}
                 onClick={() => setSelected((i) => i + 1)}
               >
-                Next
+                {t('common.next')}
               </button>
               {canEdit && (
                 <>
@@ -209,10 +211,10 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
                     className={`ufv-btn ${editMode ? 'ufv-btn-active' : ''}`}
                     onClick={() => setEditMode((v) => !v)}
                   >
-                    {editMode ? 'Done Editing' : 'Edit Slide'}
+                    {editMode ? t('pres.doneEditing') : t('pres.editSlide')}
                   </button>
                   <button className="ufv-btn" onClick={duplicateSlide}>
-                    Duplicate
+                    {t('pres.duplicate')}
                   </button>
                   <button className="ufv-btn" disabled={selected <= 0} onClick={() => moveSlide(-1)}>
                     ↑
@@ -225,7 +227,7 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
                     disabled={slides.length <= 1}
                     onClick={deleteSlide}
                   >
-                    Delete Slide
+                    {t('pres.deleteSlide')}
                   </button>
                 </>
               )}
@@ -234,7 +236,7 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
             {editMode && canEdit ? (
               <section className="ufv-slide-card">
                 <label>
-                  <strong>Slide Title</strong>
+                  <strong>{t('pres.slideTitleLabel')}</strong>
                   <input
                     className="ufv-input ufv-formula-input"
                     value={slide.title}
@@ -242,7 +244,7 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
                   />
                 </label>
                 <p>
-                  <strong>Bullet Points (one per line)</strong>
+                  <strong>{t('pres.bulletsLabel')}</strong>
                 </p>
                 <textarea
                   className="ufv-textarea"
@@ -254,7 +256,7 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
                   }
                 />
                 <p>
-                  <strong>Speaker Notes</strong>
+                  <strong>{t('pres.notesLabel')}</strong>
                 </p>
                 <textarea
                   className="ufv-textarea"
@@ -263,7 +265,7 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
                 />
                 <div className="ufv-sheet-bar">
                   <label className="ufv-btn">
-                    + Add Image
+                    {t('pres.addImageBtn')}
                     <input
                       type="file"
                       accept="image/png,image/jpeg,image/gif,image/webp"
@@ -286,7 +288,7 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
                               })
                             }
                           >
-                            Remove Image
+                            {t('pres.removeImageBtn')}
                           </button>
                         </div>
                       </div>
@@ -300,8 +302,8 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
                   <h2>{slide.title}</h2>
                   {slide.texts.length > 0 && (
                     <ul>
-                      {slide.texts.map((t, i) => (
-                        <li key={i}>{t}</li>
+                      {slide.texts.map((txt, i) => (
+                        <li key={i}>{txt}</li>
                       ))}
                     </ul>
                   )}
@@ -315,7 +317,7 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
                 </section>
                 {slide.notes && (
                   <section className="ufv-notes-box">
-                    <strong>Speaker Notes</strong>
+                    <strong>{t('pres.notesLabel')}</strong>
                     <div>{slide.notes}</div>
                   </section>
                 )}

@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import DOMPurify from 'dompurify';
 import type { EmailPayload } from '../../core/protocol';
+import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
 interface Props {
@@ -18,6 +19,7 @@ interface AttachmentPreviewState {
 }
 
 export default function EmailViewer({ payload }: Props) {
+  const { t } = useI18n();
   const [view, setView] = useState<'html' | 'plain'>(payload.sanitizedHtml ? 'html' : 'plain');
   const [attPreview, setAttPreview] = useState<AttachmentPreviewState | null>(null);
 
@@ -58,12 +60,12 @@ export default function EmailViewer({ payload }: Props) {
             <div key={idx} className="ufv-info-card">
               <div className="ufv-ext-pill">{item.kind}</div>
               <h3>{item.title}</h3>
-              {item.start && <div className="ufv-kv"><span>Start</span><span>{item.start}</span></div>}
-              {item.end && <div className="ufv-kv"><span>End</span><span>{item.end}</span></div>}
-              {item.location && <div className="ufv-kv"><span>Location</span><span>{item.location}</span></div>}
-              {item.email && <div className="ufv-kv"><span>Email</span><span>{item.email}</span></div>}
-              {item.phone && <div className="ufv-kv"><span>Phone</span><span>{item.phone}</span></div>}
-              {item.organization && <div className="ufv-kv"><span>Org</span><span>{item.organization}</span></div>}
+              {item.start && <div className="ufv-kv"><span>{t('email.start')}</span><span>{item.start}</span></div>}
+              {item.end && <div className="ufv-kv"><span>{t('email.end')}</span><span>{item.end}</span></div>}
+              {item.location && <div className="ufv-kv"><span>{t('email.location')}</span><span>{item.location}</span></div>}
+              {item.email && <div className="ufv-kv"><span>{t('email.email')}</span><span>{item.email}</span></div>}
+              {item.phone && <div className="ufv-kv"><span>{t('email.phone')}</span><span>{item.phone}</span></div>}
+              {item.organization && <div className="ufv-kv"><span>{t('email.org')}</span><span>{item.organization}</span></div>}
               {item.description && <p className="ufv-meta-muted">{item.description}</p>}
             </div>
           ))}
@@ -76,14 +78,14 @@ export default function EmailViewer({ payload }: Props) {
     <div className="ufv-doc-container">
       <div className="ufv-email-header">
         <h2>{payload.subject}</h2>
-        <div className="ufv-kv"><span>From</span><span>{payload.from || '—'}</span></div>
-        <div className="ufv-kv"><span>To</span><span>{payload.to || '—'}</span></div>
-        <div className="ufv-kv"><span>Date</span><span>{payload.date || '—'}</span></div>
+        <div className="ufv-kv"><span>{t('email.from')}</span><span>{payload.from || '—'}</span></div>
+        <div className="ufv-kv"><span>{t('email.to')}</span><span>{payload.to || '—'}</span></div>
+        <div className="ufv-kv"><span>{t('email.date')}</span><span>{payload.date || '—'}</span></div>
       </div>
 
       {payload.attachments.length > 0 && (
         <div className="ufv-sheet-bar">
-          <span className="ufv-meta-muted">Đính kèm ({payload.attachments.length}):</span>
+          <span className="ufv-meta-muted">{t('email.attachmentsLabel', { count: payload.attachments.length })}</span>
           {payload.attachments.map((att, idx) => (
             <span key={idx} className="ufv-att-chip">
               <span>
@@ -91,7 +93,7 @@ export default function EmailViewer({ payload }: Props) {
               </span>
               <button
                 className="ufv-btn ufv-btn-ghost"
-                title="Xem trước tệp đính kèm"
+                title={t('email.previewAttTitle')}
                 onClick={() =>
                   getVsCodeApi().postMessage({ type: 'requestEmailAttachment', index: idx, mode: 'preview' })
                 }
@@ -100,7 +102,7 @@ export default function EmailViewer({ payload }: Props) {
               </button>
               <button
                 className="ufv-btn ufv-btn-ghost"
-                title="Lưu tệp đính kèm ra đĩa…"
+                title={t('email.saveAttTitle')}
                 onClick={() =>
                   getVsCodeApi().postMessage({ type: 'requestEmailAttachment', index: idx, mode: 'save' })
                 }
@@ -116,7 +118,7 @@ export default function EmailViewer({ payload }: Props) {
         <div className="ufv-modal-backdrop" onClick={() => setAttPreview(null)}>
           <div className="ufv-modal" onClick={(e) => e.stopPropagation()}>
             <div className="ufv-db-section-head">
-              <strong>Đính kèm: {attPreview.filename}</strong>
+              <strong>{t('email.attModalTitle', { name: attPreview.filename })}</strong>
               <button className="ufv-btn ufv-btn-ghost" onClick={() => setAttPreview(null)}>
                 ✕
               </button>
@@ -127,7 +129,7 @@ export default function EmailViewer({ payload }: Props) {
               <pre className="ufv-code-pre ufv-enc-pre">{attPreview.content}</pre>
             )}
             {attPreview.truncated && (
-              <p className="ufv-meta-muted">Nội dung xem trước đã được cắt ở 256 KB; bấm ⬇ để lưu toàn bộ tệp.</p>
+              <p className="ufv-meta-muted">{t('email.attTruncated')}</p>
             )}
           </div>
         </div>
@@ -135,9 +137,7 @@ export default function EmailViewer({ payload }: Props) {
 
       {payload.blockedRemoteUrls.length > 0 && (
         <div className="ufv-banner">
-          <span>
-            🛡 Blocked {payload.blockedRemoteUrls.length} remote tracking pixel/image URL(s) to protect privacy.
-          </span>
+          <span>{t('email.blockedRemote', { count: payload.blockedRemoteUrls.length })}</span>
         </div>
       )}
 
@@ -147,13 +147,13 @@ export default function EmailViewer({ payload }: Props) {
             className={`ufv-btn ${view === 'html' ? 'ufv-btn-active' : 'ufv-btn-ghost'}`}
             onClick={() => setView('html')}
           >
-            Safe HTML
+            {t('email.safeHtml')}
           </button>
           <button
             className={`ufv-btn ${view === 'plain' ? 'ufv-btn-active' : 'ufv-btn-ghost'}`}
             onClick={() => setView('plain')}
           >
-            Plain Text
+            {t('email.plainText')}
           </button>
         </div>
       )}

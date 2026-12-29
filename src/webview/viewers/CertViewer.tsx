@@ -2,17 +2,19 @@
 // All Rights Reserved.
 
 import type { CertPayload } from '../../core/protocol';
+import { useI18n } from '../i18n';
 
 interface Props {
   payload: CertPayload;
 }
 
 export default function CertViewer({ payload }: Props) {
+  const { t } = useI18n();
   return (
     <div className="ufv-doc-container">
       {payload.isPkcs12 ? (
         <div className="ufv-doc-page">
-          <h3>PKCS#12 / PFX Container</h3>
+          <h3>{t('cert.pkcs12Heading')}</h3>
           <p>{payload.rawPreview}</p>
         </div>
       ) : (
@@ -20,18 +22,20 @@ export default function CertViewer({ payload }: Props) {
           {payload.certificates.map((cert, idx) => (
             <div key={idx} className="ufv-info-card">
               <div className="ufv-sheet-bar">
-                <strong>Certificate #{idx + 1}</strong>
+                <strong>{t('cert.certNumber', { num: idx + 1 })}</strong>
                 <div className="ufv-spacer" />
                 <span className={`ufv-badge ${cert.isExpired ? 'ufv-badge-warn' : ''}`}>
-                  {cert.isExpired ? 'EXPIRED' : `Valid (${cert.daysRemaining ?? '?'}d left)`}
+                  {cert.isExpired
+                    ? t('cert.expired')
+                    : t('cert.validDays', { days: cert.daysRemaining ?? '?' })}
                 </span>
               </div>
-              <div className="ufv-kv"><span>Subject</span><span>{cert.subject}</span></div>
-              <div className="ufv-kv"><span>Issuer</span><span>{cert.issuer}</span></div>
-              <div className="ufv-kv"><span>Valid From</span><span>{cert.validFrom}</span></div>
-              <div className="ufv-kv"><span>Valid To</span><span>{cert.validTo}</span></div>
-              <div className="ufv-kv"><span>Serial</span><span>{cert.serialNumber}</span></div>
-              <div className="ufv-kv"><span>Key Type</span><span>{cert.publicKeyType}</span></div>
+              <div className="ufv-kv"><span>{t('cert.subject')}</span><span>{cert.subject}</span></div>
+              <div className="ufv-kv"><span>{t('cert.issuer')}</span><span>{cert.issuer}</span></div>
+              <div className="ufv-kv"><span>{t('cert.validFrom')}</span><span>{cert.validFrom}</span></div>
+              <div className="ufv-kv"><span>{t('cert.validTo')}</span><span>{cert.validTo}</span></div>
+              <div className="ufv-kv"><span>{t('cert.serial')}</span><span>{cert.serialNumber}</span></div>
+              <div className="ufv-kv"><span>{t('cert.keyType')}</span><span>{cert.publicKeyType}</span></div>
               <div className="ufv-kv"><span>SHA-256</span><span>{cert.fingerprint256}</span></div>
               {cert.subjectAltName && (
                 <div className="ufv-kv"><span>SAN</span><span>{cert.subjectAltName}</span></div>
@@ -43,7 +47,7 @@ export default function CertViewer({ payload }: Props) {
 
       {payload.rawPreview && !payload.isPkcs12 && (
         <details className="ufv-doc-page">
-          <summary>Raw PEM</summary>
+          <summary>{t('cert.rawPem')}</summary>
           <pre className="ufv-code-pre">{payload.rawPreview}</pre>
         </details>
       )}

@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from 'react';
 import type { TextPayload } from '../../core/protocol';
+import { useI18n } from '../i18n';
 import { getVsCodeApi } from '../vscodeApi';
 
 interface Props {
@@ -13,6 +14,7 @@ interface Props {
 const ENCODINGS = ['utf-8', 'utf-16le', 'utf-16be', 'win1252', 'win1258', 'shiftjis', 'euc-jp', 'gbk', 'big5'];
 
 export default function TextViewer({ payload, canEdit }: Props) {
+  const { t } = useI18n();
   const [editMode, setEditMode] = useState(false);
   const [draft, setDraft] = useState(payload.content);
 
@@ -23,9 +25,9 @@ export default function TextViewer({ payload, canEdit }: Props) {
   return (
     <div>
       <div className="ufv-sheet-bar">
-        <span className="ufv-badge">Lines: {payload.lineCount}</span>
+        <span className="ufv-badge">{t('text.linesBadge', { count: payload.lineCount })}</span>
         <label>
-          Encoding:{' '}
+          {t('text.encodingLabel')}{' '}
           <select
             className="ufv-select"
             value={payload.encoding}
@@ -48,7 +50,7 @@ export default function TextViewer({ payload, canEdit }: Props) {
             className={`ufv-btn ${editMode ? 'ufv-btn-active' : ''}`}
             onClick={() => setEditMode((v) => !v)}
           >
-            {editMode ? 'View Mode' : 'Edit Text'}
+            {editMode ? t('text.viewMode') : t('text.editText')}
           </button>
         )}
       </div>

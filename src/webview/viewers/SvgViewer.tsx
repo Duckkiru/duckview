@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from 'react';
 import type { SvgPayload } from '../../core/protocol';
+import { useI18n } from '../i18n';
 import { getVsCodeApi } from '../vscodeApi';
 
 interface Props {
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export default function SvgViewer({ payload, canEdit }: Props) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<'preview' | 'raw'>('preview');
   const [xmlDraft, setXmlDraft] = useState(payload.rawXml);
 
@@ -25,13 +27,15 @@ export default function SvgViewer({ payload, canEdit }: Props) {
           className={`ufv-btn ${tab === 'preview' ? 'ufv-btn-active' : ''}`}
           onClick={() => setTab('preview')}
         >
-          Safe Preview (&lt;img&gt; isolated)
+          {t('svg.safePreview')}
         </button>
         <button
           className={`ufv-btn ${tab === 'raw' ? 'ufv-btn-active' : ''}`}
           onClick={() => setTab('raw')}
         >
-          {canEdit ? `Edit XML (${payload.encoding})` : `Raw XML (${payload.encoding})`}
+          {canEdit
+            ? t('svg.editXml', { encoding: payload.encoding })
+            : t('svg.rawXml', { encoding: payload.encoding })}
         </button>
       </div>
 

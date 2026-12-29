@@ -9,6 +9,7 @@ import type {
   SpreadsheetPayload,
   SpreadsheetSheetSummary,
 } from '../../core/protocol';
+import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
 interface Props {
@@ -19,6 +20,7 @@ interface Props {
 const PAGE_SIZE = 200;
 
 export default function SpreadsheetViewer({ payload, canEdit }: Props) {
+  const { t } = useI18n();
   const [sheets, setSheets] = useState<SpreadsheetSheetSummary[]>(payload.sheets);
   const [activeSheet, setActiveSheet] = useState(payload.activeSheetIndex);
   const [rows, setRows] = useState<SpreadsheetCell[][]>(payload.rows);
@@ -224,7 +226,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           className="ufv-input ufv-formula-input"
           readOnly={!canEdit}
           value={formulaInput}
-          placeholder={canEdit ? 'Giá trị ô hoặc =SUM(A1:A10) (Enter để lưu)' : 'Chỉ xem'}
+          placeholder={canEdit ? t('sheet.formulaPlaceholderEdit') : t('sheet.formulaPlaceholderView')}
           onChange={(e) => {
             setEditing(true);
             setFormulaInput(e.target.value);
@@ -242,25 +244,25 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
 
         <input
           className="ufv-input ufv-search-input"
-          placeholder="Lọc toàn sheet…"
+          placeholder={t('sheet.filterPlaceholder')}
           value={query}
           onChange={(e) => handleFilterChange(e.target.value)}
         />
 
         <button
           className={`ufv-btn ufv-btn-ghost ${wrapText ? 'ufv-btn-active' : ''}`}
-          title="Bật/tắt xuống dòng trong ô (Wrap text)"
+          title={t('sheet.wrapTitle')}
           onClick={() => setWrapText((w) => !w)}
         >
-          ↵ Wrap
+          {t('sheet.wrapBtn')}
         </button>
 
         <button
           className="ufv-btn ufv-btn-ghost"
-          title="Tính lại toàn bộ công thức trong bảng tính"
+          title={t('sheet.recalcTitle')}
           onClick={() => mutate({ op: 'recalculate', sheetIndex: activeSheet })}
         >
-          ƒx Tính
+          {t('sheet.recalcBtn')}
         </button>
 
         {canEdit && (
@@ -268,53 +270,53 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
             <span className="ufv-divider" />
             <button
               className="ufv-btn ufv-btn-ghost"
-              title="Chèn dòng bên dưới"
+              title={t('sheet.insertRowTitle')}
               onClick={() => mutate({ op: 'insertRow', sheetIndex: activeSheet, atRow: selected.row + 1 })}
             >
-              +Dòng
+              {t('sheet.insertRowBtn')}
             </button>
             <button
               className="ufv-btn ufv-btn-ghost ufv-btn-danger"
-              title="Xóa dòng đang chọn"
+              title={t('sheet.deleteRowTitle')}
               onClick={() => mutate({ op: 'deleteRow', sheetIndex: activeSheet, atRow: selected.row })}
             >
-              −Dòng
+              {t('sheet.deleteRowBtn')}
             </button>
             <button
               className="ufv-btn ufv-btn-ghost"
-              title="Chèn cột bên phải"
+              title={t('sheet.insertColTitle')}
               onClick={() => mutate({ op: 'insertCol', sheetIndex: activeSheet, atCol: selected.col + 1 })}
             >
-              +Cột
+              {t('sheet.insertColBtn')}
             </button>
             <button
               className="ufv-btn ufv-btn-ghost ufv-btn-danger"
-              title="Xóa cột đang chọn"
+              title={t('sheet.deleteColTitle')}
               onClick={() => mutate({ op: 'deleteCol', sheetIndex: activeSheet, atCol: selected.col })}
             >
-              −Cột
+              {t('sheet.deleteColBtn')}
             </button>
             <span className="ufv-divider" />
             <button
               className="ufv-btn ufv-btn-ghost"
-              title="Sắp xếp tăng dần A–Z"
+              title={t('sheet.sortAscTitle')}
               onClick={() => mutate({ op: 'sortCol', sheetIndex: activeSheet, col: selected.col, asc: true })}
             >
               ↑ A–Z
             </button>
             <button
               className="ufv-btn ufv-btn-ghost"
-              title="Sắp xếp giảm dần Z–A"
+              title={t('sheet.sortDescTitle')}
               onClick={() => mutate({ op: 'sortCol', sheetIndex: activeSheet, col: selected.col, asc: false })}
             >
               ↓ Z–A
             </button>
             <button
               className={`ufv-btn ufv-btn-ghost ${showReplace ? 'ufv-btn-active' : ''}`}
-              title="Tìm & Thay thế"
+              title={t('sheet.replaceTitle')}
               onClick={() => setShowReplace((v) => !v)}
             >
-              Thay thế
+              {t('sheet.replaceBtn')}
             </button>
           </>
         )}
@@ -324,13 +326,13 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
         <div className="ufv-sheet-bar">
           <input
             className="ufv-input"
-            placeholder="Tìm…"
+            placeholder={t('sheet.findPlaceholder')}
             value={findText}
             onChange={(e) => setFindText(e.target.value)}
           />
           <input
             className="ufv-input"
-            placeholder="Thay bằng…"
+            placeholder={t('sheet.replacePlaceholder')}
             value={replaceText}
             onChange={(e) => setReplaceText(e.target.value)}
           />
@@ -342,10 +344,10 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
               }
             }}
           >
-            Thay tất cả
+            {t('sheet.replaceAllBtn')}
           </button>
           <button className="ufv-btn ufv-btn-ghost" onClick={() => setShowReplace(false)}>
-            Đóng
+            {t('common.close')}
           </button>
         </div>
       )}
@@ -371,7 +373,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
                   <span>{colIndexToLetter(c)}</span>
                   <span
                     className="ufv-col-resizer"
-                    title="Kéo để đổi độ rộng cột (double-click để đặt lại)"
+                    title={t('sheet.colResizeTitle')}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
                       setColWidths((prev) => {
@@ -451,9 +453,9 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           {canEdit && (
             <button
               className="ufv-btn ufv-btn-ghost"
-              title="Thêm sheet mới"
+              title={t('sheet.addSheetTitle')}
               onClick={() => {
-                const name = window.prompt('Tên sheet mới:', `Sheet ${sheets.length + 1}`);
+                const name = window.prompt(t('sheet.addSheetPrompt'), `Sheet ${sheets.length + 1}`);
                 if (name) mutate({ op: 'addSheet', name });
               }}
             >
@@ -470,10 +472,10 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
               }}
               onDoubleClick={() => {
                 if (!canEdit) return;
-                const name = window.prompt('Đổi tên sheet:', s.name);
+                const name = window.prompt(t('sheet.renameSheetPrompt'), s.name);
                 if (name) mutate({ op: 'renameSheet', sheetIndex: idx, name });
               }}
-              title={canEdit ? 'Double-click để đổi tên sheet' : s.name}
+              title={canEdit ? t('sheet.renameSheetTitle') : s.name}
             >
               <span>{s.name}</span>
               <span className="ufv-meta-muted">{s.rowCount}</span>
@@ -482,9 +484,9 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           {canEdit && sheets.length > 1 && (
             <button
               className="ufv-btn ufv-btn-ghost ufv-btn-danger"
-              title="Xóa sheet hiện tại"
+              title={t('sheet.deleteSheetTitle')}
               onClick={() => {
-                if (window.confirm(`Xóa sheet "${sheetSummary?.name}"?`)) {
+                if (window.confirm(t('sheet.deleteSheetConfirm', { name: sheetSummary?.name ?? '' }))) {
                   mutate({ op: 'deleteSheet', sheetIndex: activeSheet });
                 }
               }}
@@ -497,13 +499,17 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
         <div className="ufv-sheet-pager">
           <span className="ufv-meta-muted">
             {filteredRows !== undefined
-              ? `Khớp ${filteredRows} / ${totalRows} dòng`
-              : `${effectiveTotal === 0 ? 0 : startRow + 1}–${Math.min(effectiveTotal, startRow + rows.length)} / ${effectiveTotal} dòng`}
+              ? t('sheet.matchedRows', { filtered: filteredRows, total: totalRows })
+              : t('sheet.rowRange', {
+                  start: effectiveTotal === 0 ? 0 : startRow + 1,
+                  end: Math.min(effectiveTotal, startRow + rows.length),
+                  total: effectiveTotal,
+                })}
           </span>
           <button
             className="ufv-btn ufv-btn-ghost"
             disabled={startRow <= 0}
-            title={`Trang trước (${PAGE_SIZE} dòng)`}
+            title={t('sheet.prevPageTitle', { size: PAGE_SIZE })}
             onClick={() => requestPage(activeSheet, Math.max(0, startRow - PAGE_SIZE))}
           >
             ‹
@@ -511,7 +517,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           <button
             className="ufv-btn ufv-btn-ghost"
             disabled={startRow + PAGE_SIZE >= effectiveTotal}
-            title={`Trang sau (${PAGE_SIZE} dòng)`}
+            title={t('sheet.nextPageTitle', { size: PAGE_SIZE })}
             onClick={() => requestPage(activeSheet, startRow + PAGE_SIZE)}
           >
             ›

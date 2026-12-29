@@ -1,8 +1,17 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import { Suspense, lazy, useEffect, useState } from 'react';
-import type { EditMode, FileMetadata, UiThemeMode, ViewerKind, ViewerPayload } from '../core/protocol';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import type {
+  EditMode,
+  FileMetadata,
+  ResolvedLocale,
+  UiLanguageMode,
+  UiThemeMode,
+  ViewerKind,
+  ViewerPayload,
+} from '../core/protocol';
+import { I18nContext, createI18nValue, type I18nKey } from './i18n';
 import { getVsCodeApi, onHostMessage } from './vscodeApi';
 
 const SpreadsheetViewer = lazy(() => import('./viewers/SpreadsheetViewer'));
@@ -31,25 +40,25 @@ interface StatusState {
   canOpenAsHex?: boolean;
 }
 
-const VIEW_LABELS: Record<ViewerKind, string> = {
-  spreadsheet: 'Sheet',
-  word: 'Doc',
-  presentation: 'Slides',
-  pdf: 'PDF',
-  svg: 'SVG',
-  archive: 'ZIP',
-  xapk: 'App',
-  sqlite: 'DB',
-  sqlDump: 'SQL',
-  epub: 'EPUB',
-  notebook: 'NB',
-  media: 'Media',
-  font: 'Font',
-  email: 'Mail',
-  cert: 'Cert',
-  encrypted: 'Lock',
-  text: 'Text',
-  hex: 'Hex',
+const VIEW_LABEL_KEYS: Record<ViewerKind, I18nKey> = {
+  spreadsheet: 'view.spreadsheet',
+  word: 'view.word',
+  presentation: 'view.presentation',
+  pdf: 'view.pdf',
+  svg: 'view.svg',
+  archive: 'view.archive',
+  xapk: 'view.xapk',
+  sqlite: 'view.sqlite',
+  sqlDump: 'view.sqlDump',
+  epub: 'view.epub',
+  notebook: 'view.notebook',
+  media: 'view.media',
+  font: 'view.font',
+  email: 'view.email',
+  cert: 'view.cert',
+  encrypted: 'view.encrypted',
+  text: 'view.text',
+  hex: 'view.hex',
 };
 
 const EDITABLE_KINDS = new Set<ViewerKind>([
@@ -65,12 +74,19 @@ const EDITABLE_KINDS = new Set<ViewerKind>([
 ]);
 
 export default function App() {
+  const [locale, setLocale] = useState<ResolvedLocale>(() => {
+    const attr = document.documentElement.dataset.ufvLang;
+    return attr === 'vi' ? 'vi' : 'en';
+  });
+  const i18n = useMemo(() => createI18nValue(locale), [locale]);
+  const { t } = i18n;
+
   const [metadata, setMetadata] = useState<FileMetadata | null>(null);
   const [payload, setPayload] = useState<ViewerPayload | null>(null);
-  const [status, setStatus] = useState<StatusState | null>({
+  const [status, setStatus] = useState<StatusState | null>(() => ({
     state: 'loading',
-    message: 'Initializing DuckView…',
-  });
+    message: createI18nValue(document.documentElement.dataset.ufvLang === 'vi' ? 'vi' : 'en').t('app.initializing'),
+  }));
   const [fileChanged, setFileChanged] = useState(false);
   const [siblingAlert, setSiblingAlert] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -91,6 +107,11 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
+    document.documentElement.dataset.ufvLang = locale;
+    document.documentElement.lang = locale;
+  }, [locale]);
+
+  useEffect(() => {
     const unsub = onHostMessage((msg) => {
       switch (msg.type) {
         case 'init':
@@ -104,6 +125,9 @@ export default function App() {
           if (msg.metadata.uiTheme) {
             setTheme(msg.metadata.uiTheme);
           }
+          if (msg.metadata.resolvedLocale) {
+            setLocale(msg.metadata.resolvedLocale);
+          }
           setStatus(null);
           setFileChanged(false);
           setSiblingAlert(null);
@@ -111,6 +135,9 @@ export default function App() {
           break;
         case 'themeChanged':
           setTheme(msg.theme);
+          break;
+        case 'languageChanged':
+          setLocale(msg.resolvedLocale);
           break;
         case 'editModeChanged':
           setEditMode(msg.mode);
@@ -183,11 +210,17 @@ export default function App() {
     getVsCodeApi().postMessage({ type: 'setTheme', theme: nextTheme });
   };
 
+  const changeLanguage = (nextLang: ResolvedLocale) => {
+    setLocale(nextLang);
+    const langMode: UiLanguageMode = nextLang;
+    getVsCodeApi().postMessage({ type: 'setLanguage', language: langMode });
+  };
+
   const requestModeChange = (nextMode: EditMode) => {
     if (!metadata || nextMode === editMode) return;
     if (nextMode === 'edit') {
       if (editLocked) {
-        setEditNotice(metadata.editLockReason ?? 'Chỉnh sửa đang bị khóa ở chế độ chỉ đọc.');
+        setEditNotice(metadata.editLockReason ?? t('app.editLockedDefault'));
         return;
       }
       const needConfirm = (metadata.confirmBeforeEdit ?? true) && !editConfirmedInTab;
@@ -227,16 +260,17 @@ export default function App() {
   const extLabel = (metadata?.extension || metadata?.viewerKind || '').replace(/^\./, '').toUpperCase();
   const saveLabel =
     metadata?.isLegacyFormat && metadata.saveTargetExt && metadata.viewerKind !== 'hex'
-      ? `Save as ${metadata.saveTargetExt}`
-      : 'Save';
+      ? t('app.saveAsExt', { ext: metadata.saveTargetExt })
+      : t('app.saveLabel');
 
   const editLockTitle = metadata?.editLockReason
     ? metadata.editLockReason
     : !metadata?.isWorkspaceTrusted
-      ? 'Workspace chưa tin cậy — chỉ đọc'
-      : 'Bật chế độ chỉnh sửa (tự sao lưu .bak lần đầu)';
+      ? t('app.editLockedUntrusted')
+      : t('app.enableEditTitle');
 
   return (
+    <I18nContext.Provider value={i18n}>
     <div className="ufv-shell">
       {metadata && (
         <header className="ufv-toolbar">
@@ -249,16 +283,16 @@ export default function App() {
             <span className="ufv-meta-muted">{formatSize(metadata.fileSize)}</span>
             {metadata.encoding && <span className="ufv-meta-muted">· {metadata.encoding}</span>}
             {!metadata.isWorkspaceTrusted && (
-              <span className="ufv-badge ufv-badge-warn">Read-Only</span>
+              <span className="ufv-badge ufv-badge-warn">{t('app.readOnlyBadge')}</span>
             )}
             {isEditableViewer && (
-              <div className="ufv-seg ufv-mode-seg" title="Chế độ mở an toàn: luôn đọc trước khi sửa">
+              <div className="ufv-seg ufv-mode-seg" title={t('app.safeModeGroupTitle')}>
                 <button
                   className={`ufv-seg-btn ${editMode === 'view' ? 'ufv-seg-btn-active' : ''}`}
                   onClick={() => requestModeChange('view')}
-                  title="Chế độ Chỉ xem (khóa ghi)"
+                  title={t('app.viewModeTitle')}
                 >
-                  👁 Xem
+                  {t('app.viewModeBtn')}
                 </button>
                 <button
                   className={`ufv-seg-btn ${editMode === 'edit' ? 'ufv-seg-btn-edit-active' : ''}`}
@@ -266,7 +300,7 @@ export default function App() {
                   disabled={editLocked}
                   title={editLockTitle}
                 >
-                  ✏ Sửa
+                  {t('app.editModeBtn')}
                 </button>
               </div>
             )}
@@ -281,33 +315,50 @@ export default function App() {
                     className={`ufv-seg-btn ${metadata.viewerKind === v ? 'ufv-seg-btn-active' : ''}`}
                     onClick={() => switchView(v)}
                   >
-                    {VIEW_LABELS[v] ?? v}
+                    {t(VIEW_LABEL_KEYS[v])}
                   </button>
                 ))}
               </div>
             )}
 
-            <div className="ufv-seg" title="Giao diện Sáng / Tối / Theo IDE">
+            <div className="ufv-seg" title={t('app.themeGroupTitle')}>
               <button
                 className={`ufv-seg-btn ${theme === 'auto' ? 'ufv-seg-btn-active' : ''}`}
                 onClick={() => changeTheme('auto')}
-                title="Theo IDE"
+                title={t('app.themeAutoTitle')}
               >
                 ◐
               </button>
               <button
                 className={`ufv-seg-btn ${theme === 'light' ? 'ufv-seg-btn-active' : ''}`}
                 onClick={() => changeTheme('light')}
-                title="Giao diện Sáng"
+                title={t('app.themeLightTitle')}
               >
                 ☀
               </button>
               <button
                 className={`ufv-seg-btn ${theme === 'dark' ? 'ufv-seg-btn-active' : ''}`}
                 onClick={() => changeTheme('dark')}
-                title="Giao diện Tối"
+                title={t('app.themeDarkTitle')}
               >
                 ☾
+              </button>
+            </div>
+
+            <div className="ufv-seg" title={t('app.langGroupTitle')}>
+              <button
+                className={`ufv-seg-btn ${locale === 'en' ? 'ufv-seg-btn-active' : ''}`}
+                onClick={() => changeLanguage('en')}
+                title={t('app.langEnTitle')}
+              >
+                EN
+              </button>
+              <button
+                className={`ufv-seg-btn ${locale === 'vi' ? 'ufv-seg-btn-active' : ''}`}
+                onClick={() => changeLanguage('vi')}
+                title={t('app.langViTitle')}
+              >
+                VI
               </button>
             </div>
 
@@ -315,27 +366,27 @@ export default function App() {
               <>
                 <span className="ufv-divider" />
                 {hiddenCount > 0 && (
-                  <label className="ufv-badge ufv-badge-warn" title="Tách riêng hidden text chống prompt injection">
+                  <label className="ufv-badge ufv-badge-warn" title={t('app.hiddenToggleTitle')}>
                     <input
                       type="checkbox"
                       checked={includeHiddenInMd}
                       onChange={(e) => setIncludeHiddenInMd(e.target.checked)}
                     />{' '}
-                    +{hiddenCount} ẩn
+                    {t('app.hiddenCount', { count: hiddenCount })}
                   </label>
                 )}
                 <button
                   className="ufv-btn"
-                  title="Copy Safe Markdown cho AI"
+                  title={t('app.copyMdTitle')}
                   onClick={() =>
                     getVsCodeApi().postMessage({ type: 'copyMarkdown', includeHidden: includeHiddenInMd })
                   }
                 >
-                  Copy MD
+                  {t('app.copyMdBtn')}
                 </button>
                 <button
                   className="ufv-btn ufv-btn-ghost"
-                  title="Mở bản Markdown trong tab mới"
+                  title={t('app.openMdTabTitle')}
                   onClick={() =>
                     getVsCodeApi().postMessage({ type: 'exportMarkdownFile', includeHidden: includeHiddenInMd })
                   }
@@ -350,14 +401,14 @@ export default function App() {
                 <span className="ufv-divider" />
                 <button
                   className={`ufv-btn ${dirty ? 'ufv-btn-success' : 'ufv-btn-primary'}`}
-                  title="Lưu (Ctrl+S)"
+                  title={t('app.saveTitle')}
                   onClick={() => getVsCodeApi().postMessage({ type: 'requestSave', saveAs: false })}
                 >
                   {saveLabel}
                 </button>
                 <button
                   className="ufv-btn ufv-btn-ghost"
-                  title="Lưu thành… (Ctrl+Shift+S)"
+                  title={t('app.saveAsTitle')}
                   onClick={() => getVsCodeApi().postMessage({ type: 'requestSave', saveAs: true })}
                 >
                   ⋯
@@ -386,19 +437,19 @@ export default function App() {
             className="ufv-btn ufv-btn-primary"
             onClick={() => getVsCodeApi().postMessage({ type: 'requestReload' })}
           >
-            Tải lại
+            {t('app.reloadBtn')}
           </button>
         </div>
       )}
 
       {fileChanged && (
         <div className="ufv-banner">
-          <span>File trên đĩa đã thay đổi.</span>
+          <span>{t('app.fileChangedDisk')}</span>
           <button
             className="ufv-btn ufv-btn-primary"
             onClick={() => getVsCodeApi().postMessage({ type: 'requestReload' })}
           >
-            Tải lại
+            {t('app.reloadBtn')}
           </button>
         </div>
       )}
@@ -427,13 +478,13 @@ export default function App() {
                 className="ufv-btn ufv-btn-primary"
                 onClick={() => getVsCodeApi().postMessage({ type: 'openAsHex' })}
               >
-                Open as Chunked Hex Viewer
+                {t('app.openHexFallback')}
               </button>
             )}
           </div>
         ) : (
           payload && (
-            <Suspense fallback={<div className="ufv-center-state">Loading viewer module…</div>}>
+            <Suspense fallback={<div className="ufv-center-state">{t('app.loadingViewer')}</div>}>
               {payload.kind === 'spreadsheet' && (
                 <SpreadsheetViewer payload={payload} canEdit={canEdit} />
               )}
@@ -484,22 +535,29 @@ export default function App() {
       {showEditConfirm && (
         <div className="ufv-modal-backdrop" onClick={() => setShowEditConfirm(false)}>
           <div className="ufv-modal ufv-modal-sm" onClick={(e) => e.stopPropagation()}>
-            <h3 className="ufv-modal-title">Chuyển sang chế độ Sửa?</h3>
+            <h3 className="ufv-modal-title">{t('app.confirmEditTitle')}</h3>
             <p className="ufv-modal-copy">
-              DuckView luôn mở file ở chế độ <strong>Chỉ xem</strong> để tránh sửa nhầm dữ liệu.
-              Khi bật <strong>Sửa</strong>, mọi thao tác chỉ được ghi xuống đĩa khi bạn bấm{' '}
-              <strong>Save (Ctrl+S)</strong> và hệ thống tự tạo file sao lưu <code>.bak</code> lần đầu.
+              {t('app.confirmEditBody1')}
+              <strong>{t('app.confirmEditReadOnly')}</strong>
+              {t('app.confirmEditBody2')}
+              <strong>{t('app.confirmEditEdit')}</strong>
+              {t('app.confirmEditBody3')}
+              <strong>{t('app.confirmEditSave')}</strong>
+              {t('app.confirmEditBody4')}
+              <code>.bak</code>
+              {t('app.confirmEditBody5')}
             </p>
             <p className="ufv-meta-muted ufv-wrap-badge">
-              Hộp thoại này chỉ hỏi 1 lần cho tab đang mở. Đã hỗ trợ{' '}
-              <strong>Hot Exit</strong> (giữ bản nháp chưa lưu khi đóng/mở lại IDE).
+              {t('app.confirmEditNote1')}
+              <strong>{t('app.confirmEditHotExit')}</strong>
+              {t('app.confirmEditNote2')}
             </p>
             <div className="ufv-modal-actions">
               <button className="ufv-btn" onClick={() => setShowEditConfirm(false)}>
-                Giữ nguyên Chỉ xem
+                {t('app.keepReadOnlyBtn')}
               </button>
               <button className="ufv-btn ufv-btn-primary" onClick={confirmEnterEdit}>
-                ✏ Bật chỉnh sửa
+                {t('app.enableEditBtn')}
               </button>
             </div>
           </div>
@@ -509,25 +567,28 @@ export default function App() {
       {showDirtyExitModal && (
         <div className="ufv-modal-backdrop" onClick={() => setShowDirtyExitModal(false)}>
           <div className="ufv-modal ufv-modal-sm" onClick={(e) => e.stopPropagation()}>
-            <h3 className="ufv-modal-title">Bạn có thay đổi chưa lưu</h3>
+            <h3 className="ufv-modal-title">{t('app.dirtyExitTitle')}</h3>
             <p className="ufv-modal-copy">
-              Bạn muốn xử lý các thay đổi trước khi quay về chế độ <strong>Chỉ xem</strong> như thế nào?
+              {t('app.dirtyExitBody1')}
+              <strong>{t('app.confirmEditReadOnly')}</strong>
+              {t('app.dirtyExitBody2')}
             </p>
             <div className="ufv-modal-actions">
               <button className="ufv-btn" onClick={() => setShowDirtyExitModal(false)}>
-                Tiếp tục sửa
+                {t('app.continueEditBtn')}
               </button>
               <button className="ufv-btn ufv-btn-danger" onClick={discardAndExitEdit}>
-                Bỏ thay đổi
+                {t('app.discardExitBtn')}
               </button>
               <button className="ufv-btn ufv-btn-success" onClick={saveAndExitEdit}>
-                Lưu &amp; Về Chỉ xem
+                {t('app.saveAndExitBtn')}
               </button>
             </div>
           </div>
         </div>
       )}
     </div>
+    </I18nContext.Provider>
   );
 }
 

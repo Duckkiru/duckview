@@ -3,6 +3,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import type { HexChunkData, HexPayload } from '../../core/protocol';
+import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
 interface Props {
@@ -21,6 +22,7 @@ function base64ToBytes(b64: string): Uint8Array {
 }
 
 export default function HexViewer({ payload, canEdit }: Props) {
+  const { t } = useI18n();
   const [chunk, setChunk] = useState<HexChunkData>(payload.initialChunk);
   const [jumpInput, setJumpInput] = useState('0x0');
   const [selectedLocalIdx, setSelectedLocalIdx] = useState(0);
@@ -189,17 +191,17 @@ export default function HexViewer({ payload, canEdit }: Props) {
     <div className="ufv-shell">
       <div className="ufv-sheet-bar">
         <button className={`ufv-btn ${tab === 'hex' ? 'ufv-btn-active' : ''}`} onClick={() => setTab('hex')}>
-          Chunked Hex
+          {t('hex.tabHex')}
         </button>
         <button className={`ufv-btn ${tab === 'strings' ? 'ufv-btn-active' : ''}`} onClick={() => setTab('strings')}>
-          Strings ({payload.stringsSample.length})
+          {t('hex.tabStrings', { count: payload.stringsSample.length })}
         </button>
         {canEdit && (
           <button
             className={`ufv-btn ${editMode ? 'ufv-btn-danger' : ''}`}
             onClick={() => setEditMode((v) => !v)}
           >
-            {editMode ? '🔓 Hex Edit ON' : '🔒 Read-Only Hex'}
+            {editMode ? t('hex.editOn') : t('hex.editOff')}
           </button>
         )}
         <form onSubmit={handleJump}>
@@ -207,10 +209,10 @@ export default function HexViewer({ payload, canEdit }: Props) {
             className="ufv-input"
             value={jumpInput}
             onChange={(e) => setJumpInput(e.target.value)}
-            placeholder="Offset (0x1000 or dec)"
+            placeholder={t('hex.jumpPlaceholder')}
           />{' '}
           <button className="ufv-btn" type="submit">
-            Jump
+            {t('hex.jumpBtn')}
           </button>
         </form>
         <button
@@ -218,14 +220,14 @@ export default function HexViewer({ payload, canEdit }: Props) {
           disabled={chunk.offset <= 0}
           onClick={() => requestOffset(Math.max(0, chunk.offset - CHUNK_LEN))}
         >
-          Prev 16 KB
+          {t('hex.prev16')}
         </button>
         <button
           className="ufv-btn"
           disabled={chunk.offset + CHUNK_LEN >= payload.totalSize}
           onClick={() => requestOffset(chunk.offset + CHUNK_LEN)}
         >
-          Next 16 KB
+          {t('hex.next16')}
         </button>
         <span className="ufv-badge">
           Offset 0x{chunk.offset.toString(16).toUpperCase()} / {payload.totalSize.toLocaleString()} B
@@ -247,16 +249,20 @@ export default function HexViewer({ payload, canEdit }: Props) {
               className="ufv-input"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={searchMode === 'hex' ? 'Tìm byte (vd: 50 4B 03 04)…' : 'Tìm chuỗi trong file nhiều GB…'}
+              placeholder={searchMode === 'hex' ? t('hex.searchPlaceholderHex') : t('hex.searchPlaceholderText')}
             />
             <button className="ufv-btn ufv-btn-primary" type="submit" disabled={searching}>
-              {searching ? 'Đang quét…' : 'Tìm'}
+              {searching ? t('common.searching') : t('common.search')}
             </button>
           </form>
           {searchMatches.length > 0 && (
             <>
               <span className="ufv-meta-muted">
-                {matchIdx + 1} / {searchMatches.length} khớp (0x{searchMatches[matchIdx].toString(16).toUpperCase()})
+                {t('hex.matchSummary', {
+                  idx: matchIdx + 1,
+                  total: searchMatches.length,
+                  offset: searchMatches[matchIdx].toString(16).toUpperCase(),
+                })}
               </span>
               <button className="ufv-btn ufv-btn-ghost" onClick={() => jumpToMatch(matchIdx - 1)}>
                 ‹
@@ -272,7 +278,7 @@ export default function HexViewer({ payload, canEdit }: Props) {
 
       {tab === 'strings' ? (
         <pre className="ufv-code-pre">
-          {payload.stringsSample.join('\n') || '(No printable ASCII runs found in initial sample)'}
+          {payload.stringsSample.join('\n') || t('hex.noStrings')}
         </pre>
       ) : (
         <div className="ufv-hex-layout">
@@ -304,7 +310,7 @@ export default function HexViewer({ payload, canEdit }: Props) {
           </div>
 
           <aside className="ufv-hex-inspector">
-            <h4>Data Inspector</h4>
+            <h4>{t('hex.inspectorHeading')}</h4>
             {inspector ? (
               <>
                 <div className="ufv-kv"><span>Offset</span><span>{inspector.offset}</span></div>
@@ -316,7 +322,7 @@ export default function HexViewer({ payload, canEdit }: Props) {
 
                 {editMode && canEdit && (
                   <form onSubmit={applySingleByteEdit}>
-                    <h4>Patch Byte at {inspector.offset}</h4>
+                    <h4>{t('hex.patchHeading', { offset: inspector.offset })}</h4>
                     <input
                       className="ufv-input"
                       maxLength={2}
@@ -325,27 +331,27 @@ export default function HexViewer({ payload, canEdit }: Props) {
                       placeholder="00..FF"
                     />{' '}
                     <button className="ufv-btn ufv-btn-primary" type="submit">
-                      Patch
+                      {t('hex.patchBtn')}
                     </button>
                   </form>
                 )}
               </>
             ) : (
-              <p>Empty file.</p>
+              <p>{t('hex.emptyFile')}</p>
             )}
-            <h4>Sample Telemetry</h4>
+            <h4>{t('hex.telemetryHeading')}</h4>
             <div className="ufv-kv">
-              <span>Shannon Entropy</span>
+              <span>{t('hex.entropyLabel')}</span>
               <span>{payload.entropy ?? '—'} / 8.0</span>
             </div>
             <div className="ufv-kv">
-              <span>Total Size</span>
+              <span>{t('hex.totalSize')}</span>
               <span>{payload.totalSize.toLocaleString()} B</span>
             </div>
             {patchedBytes.size > 0 && (
               <div className="ufv-kv">
-                <span>Pending Patches</span>
-                <span>{patchedBytes.size} byte(s) (Ctrl+S)</span>
+                <span>{t('hex.pendingPatches')}</span>
+                <span>{t('hex.pendingPatchesVal', { count: patchedBytes.size })}</span>
               </div>
             )}
           </aside>
