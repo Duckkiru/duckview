@@ -1,19 +1,20 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import { useMemo, useState } from 'react';
-import type { SqlDumpPayload } from '../../core/protocol';
+import { useEffect, useMemo, useState } from 'react';
+import type { SqlDumpMutation, SqlDumpPayload, SqliteColumnDefDto } from '../../core/protocol';
 import { compileSmartMatcher, matchesSmartText, searchLinesInText } from '../../core/textSearch';
 import { HighlightText } from '../components/HighlightText';
+import { Icon } from '../components/Icons';
 import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
-import { getVsCodeApi } from '../vscodeApi';
+import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 import ErdDesigner from './ErdDesigner';
 import type { ErdGraph } from './erdLayout';
 
 interface Props {
   payload: SqlDumpPayload;
-  onOpenText?: () => void;
+  canEdit: boolean;
 }
 
 type DumpTab = 'overview' | 'structure' | 'browse' | 'erd' | 'source';
@@ -24,8 +25,9 @@ function formatCell(val: unknown): string {
   return String(val);
 }
 
-export default function SqlDumpViewer({ payload, onOpenText }: Props) {
+export default function SqlDumpViewer({ payload, canEdit }: Props) {
   const { t } = useI18n();
+  const [dump, setDump] = useState<SqlDumpPayload>(payload);
   const [activeTab, setActiveTab] = useState<DumpTab>('overview');
   const [activeTableName, setActiveTableName] = useState<string | null>(payload.tables[0]?.name ?? null);
   const [sidebarFilter, setSidebarFilter] = useState('');
@@ -40,29 +42,104 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
   const [sourceFilterLines, setSourceFilterLines] = useState(false);
   const [sourceMatchIdx, setSourceMatchIdx] = useState(0);
 
+  // In-place editing state
+  const [opError, setOpError] = useState<string | null>(null);
+  const [ddlDraft, setDdlDraft] = useState('');
+  const [ddlDirty, setDdlDirty] = useState(false);
+  const [sourceDraft, setSourceDraft] = useState(payload.rawSourcePreview ?? '');
+  const [sourceDraftDirty, setSourceDraftDirty] = useState(false);
+
+  // Inline cell editing in Browse tab
+  const [editingCell, setEditingCell] = useState<{ rowIdx: number; colIdx: number } | null>(null);
+  const [editCellVal, setEditCellVal] = useState('');
+  const [editCellNull, setEditCellNull] = useState(false);
+
+  // Modals: Insert Row, Add Column, Create Table
+  const [showInsertModal, setShowInsertModal] = useState(false);
+  const [insertValues, setInsertValues] = useState<Record<string, string>>({});
+  const [insertNulls, setInsertNulls] = useState<Record<string, boolean>>({});
+
+  const [showAddColModal, setShowAddColModal] = useState(false);
+  const [newColName, setNewColName] = useState('');
+  const [newColType, setNewColType] = useState('VARCHAR(100)');
+  const [newColNotNull, setNewColNotNull] = useState(false);
+  const [newColDefault, setNewColDefault] = useState('');
+
+  const [showCreateTableModal, setShowCreateTableModal] = useState(false);
+  const [newTableName, setNewTableName] = useState('');
+  const [newTableCols, setNewTableCols] = useState<SqliteColumnDefDto[]>([
+    { name: 'id', type: 'INT', primaryKey: true, autoIncrement: true, notNull: true },
+    { name: 'name', type: 'VARCHAR(150)', notNull: true },
+  ]);
+
+  useEffect(() => {
+    setDump(payload);
+    setSourceDraft(payload.rawSourcePreview ?? '');
+    setSourceDraftDirty(false);
+    setEditingCell(null);
+    setOpError(null);
+    setActiveTableName((prev) =>
+      prev && payload.tables.some((tb) => tb.name === prev) ? prev : (payload.tables[0]?.name ?? null),
+    );
+  }, [payload]);
+
+  useEffect(() => {
+    return onHostMessage((msg) => {
+      if (msg.type === 'sqlDumpUpdated') {
+        setDump(msg.payload);
+        setSourceDraft(msg.payload.rawSourcePreview ?? '');
+        setSourceDraftDirty(false);
+        setDdlDirty(false);
+        setEditingCell(null);
+        setOpError(msg.error ?? null);
+        setActiveTableName((prev) =>
+          prev && msg.payload.tables.some((tb) => tb.name === prev)
+            ? prev
+            : (msg.payload.tables[0]?.name ?? null),
+        );
+      }
+    });
+  }, []);
+
   const activeTable = useMemo(
-    () => payload.tables.find((tRow) => tRow.name === activeTableName) ?? null,
-    [payload.tables, activeTableName],
+    () => dump.tables.find((tRow) => tRow.name === activeTableName) ?? null,
+    [dump.tables, activeTableName],
   );
+
+  useEffect(() => {
+    setDdlDraft(activeTable?.rawDdl ?? '');
+    setDdlDirty(false);
+    setEditingCell(null);
+  }, [activeTable?.name, activeTable?.rawDdl]);
+
+  const sendMutation = (mutation: SqlDumpMutation) => {
+    setOpError(null);
+    getVsCodeApi().postMessage({ type: 'mutateSqlDump', mutation });
+  };
 
   const filteredTables = useMemo(
     () =>
       sidebarFilter.trim()
-        ? payload.tables.filter((tb) => matchesSmartText(tb.name, sidebarFilter).matched)
-        : payload.tables,
-    [payload.tables, sidebarFilter],
+        ? dump.tables.filter((tb) => matchesSmartText(tb.name, sidebarFilter).matched)
+        : dump.tables,
+    [dump.tables, sidebarFilter],
   );
 
   const filteredViews = useMemo(
     () =>
       sidebarFilter.trim()
-        ? payload.views.filter((v) => matchesSmartText(v.name, sidebarFilter).matched)
-        : payload.views,
-    [payload.views, sidebarFilter],
+        ? dump.views.filter((v) => matchesSmartText(v.name, sidebarFilter).matched)
+        : dump.views,
+    [dump.views, sidebarFilter],
   );
 
   const { filteredSampleRows, rowFilterError } = useMemo(() => {
-    if (!activeTable) return { filteredSampleRows: [] as Array<{ row: unknown[]; idx: number }>, rowFilterError: undefined as string | undefined };
+    if (!activeTable) {
+      return {
+        filteredSampleRows: [] as Array<{ row: unknown[]; idx: number }>,
+        rowFilterError: undefined as string | undefined,
+      };
+    }
     const all = activeTable.sampleRows.map((row, idx) => ({ row, idx }));
     if (!rowQuery.trim()) return { filteredSampleRows: all, rowFilterError: undefined };
     const matcher = compileSmartMatcher(rowQuery, { matchExact: rowMatchExact, useRegex: rowUseRegex });
@@ -77,8 +154,8 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
   }, [activeTable, rowQuery, rowFilterCol, rowMatchExact, rowUseRegex]);
 
   const rawSourceText = useMemo(
-    () => payload.rawSourcePreview ?? payload.tables.map((tb) => tb.rawDdl).join('\n\n'),
-    [payload.rawSourcePreview, payload.tables],
+    () => dump.rawSourcePreview ?? dump.tables.map((tb) => tb.rawDdl).join('\n\n'),
+    [dump.rawSourcePreview, dump.tables],
   );
 
   const sourceSearch = useMemo(
@@ -87,13 +164,13 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
   );
 
   const tableIndexes = useMemo(
-    () => payload.indexes.filter((idx) => idx.tableName.toLowerCase() === (activeTable?.name ?? '').toLowerCase()),
-    [payload.indexes, activeTable],
+    () => dump.indexes.filter((idx) => idx.tableName.toLowerCase() === (activeTable?.name ?? '').toLowerCase()),
+    [dump.indexes, activeTable],
   );
 
   const tableTriggers = useMemo(
-    () => payload.triggers.filter((tr) => tr.tableName.toLowerCase() === (activeTable?.name ?? '').toLowerCase()),
-    [payload.triggers, activeTable],
+    () => dump.triggers.filter((tr) => tr.tableName.toLowerCase() === (activeTable?.name ?? '').toLowerCase()),
+    [dump.triggers, activeTable],
   );
 
   const copyTableMd = () => {
@@ -106,27 +183,98 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
     });
   };
 
+  const openInsertModal = () => {
+    if (!activeTable) return;
+    const cols = activeTable.sampleColumns.length > 0 ? activeTable.sampleColumns : activeTable.columns.map((c) => c.name);
+    const vals: Record<string, string> = {};
+    const nulls: Record<string, boolean> = {};
+    for (const colName of cols) {
+      const def = activeTable.columns.find((c) => c.name.toLowerCase() === colName.toLowerCase());
+      vals[colName] = '';
+      nulls[colName] = Boolean(!def?.notNull && !def?.primaryKey);
+    }
+    setInsertValues(vals);
+    setInsertNulls(nulls);
+    setShowInsertModal(true);
+  };
+
+  const submitInsertRow = () => {
+    if (!activeTable) return;
+    const cols = activeTable.sampleColumns.length > 0 ? activeTable.sampleColumns : activeTable.columns.map((c) => c.name);
+    const values: Record<string, string | null> = {};
+    for (const colName of cols) {
+      values[colName] = insertNulls[colName] ? null : (insertValues[colName] ?? '');
+    }
+    setShowInsertModal(false);
+    sendMutation({ op: 'insertRow', tableName: activeTable.name, values });
+  };
+
+  const commitInlineCell = () => {
+    if (!activeTable || !editingCell) return;
+    sendMutation({
+      op: 'updateCell',
+      tableName: activeTable.name,
+      rowIndex: editingCell.rowIdx,
+      colIndex: editingCell.colIdx,
+      value: editCellNull ? null : editCellVal,
+    });
+    setEditingCell(null);
+  };
+
+  const submitAddColumn = () => {
+    if (!activeTable || !newColName.trim()) return;
+    sendMutation({
+      op: 'addColumn',
+      tableName: activeTable.name,
+      column: {
+        name: newColName.trim(),
+        type: newColType.trim() || 'TEXT',
+        notNull: newColNotNull,
+        defaultValue: newColDefault.trim() || undefined,
+      },
+    });
+    setShowAddColModal(false);
+    setNewColName('');
+    setNewColDefault('');
+    setNewColNotNull(false);
+  };
+
+  const submitCreateTable = () => {
+    const cleanName = newTableName.trim();
+    const validCols = newTableCols.filter((c) => c.name.trim().length > 0);
+    if (!cleanName || validCols.length === 0) return;
+    sendMutation({
+      op: 'createTable',
+      tableName: cleanName,
+      columns: validCols,
+    });
+    setActiveTableName(cleanName);
+    setActiveTab('structure');
+    setShowCreateTableModal(false);
+    setNewTableName('');
+  };
+
   const dialectLabel =
-    payload.dialect === 'mysql-mariadb'
+    dump.dialect === 'mysql-mariadb'
       ? 'MySQL / MariaDB'
-      : payload.dialect === 'sqlite'
+      : dump.dialect === 'sqlite'
         ? 'SQLite'
-        : payload.dialect === 'postgresql'
+        : dump.dialect === 'postgresql'
           ? 'PostgreSQL'
           : 'Unknown SQL';
 
   const erdGraph: ErdGraph = useMemo(() => {
-    const tables = payload.tables.map((t) => {
+    const tables = dump.tables.map((tRow) => {
       const fkCols = new Set<string>();
-      for (const fk of t.foreignKeys) {
+      for (const fk of tRow.foreignKeys) {
         for (const c of fk.columns) fkCols.add(c.toLowerCase());
       }
       return {
-        name: t.name,
+        name: tRow.name,
         type: 'table' as const,
-        rowCount: t.totalInsertedRowsSeen,
-        isWithoutRowid: t.withoutRowid,
-        columns: t.columns.map((c) => ({
+        rowCount: tRow.totalInsertedRowsSeen,
+        isWithoutRowid: tRow.withoutRowid,
+        columns: tRow.columns.map((c) => ({
           name: c.name,
           type: c.type || 'ANY',
           isPk: c.primaryKey,
@@ -135,34 +283,44 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
         })),
       };
     });
-    const edges = payload.tables.flatMap((t) =>
-      t.foreignKeys.flatMap((fk, fkIdx) =>
+    const edges = dump.tables.flatMap((tRow) =>
+      tRow.foreignKeys.flatMap((fk, fkIdx) =>
         fk.columns.map((fromCol, colIdx) => {
           const toCol = fk.refColumns[colIdx] ?? fk.refColumns[0] ?? 'id';
           return {
-            id: `${t.name}.${fromCol}->${fk.refTable}.${toCol}#${fkIdx}_${colIdx}`,
-            fromTable: t.name,
+            id: `${tRow.name}.${fromCol}->${fk.refTable}.${toCol}#${fkIdx}_${colIdx}`,
+            fromTable: tRow.name,
             fromColumn: fromCol,
             toTable: fk.refTable,
             toColumn: toCol,
             onDelete: fk.onDelete,
             onUpdate: fk.onUpdate,
-            isSelfRef: t.name.toLowerCase() === fk.refTable.toLowerCase(),
+            isSelfRef: tRow.name.toLowerCase() === fk.refTable.toLowerCase(),
           };
         }),
       ),
     );
     return { tables, edges };
-  }, [payload.tables]);
+  }, [dump.tables]);
 
   return (
     <div className="ufv-db-shell">
       <aside className="ufv-db-sidebar">
         <div className="ufv-db-sidebar-head">
           <div className="ufv-db-sidebar-title">
-            <span>SQL Dump</span>
+            <span>SQL</span>
             <span className="ufv-badge">{dialectLabel}</span>
           </div>
+          {canEdit && (
+            <button
+              type="button"
+              className="ufv-btn ufv-btn-ghost"
+              title={t('sqlite.createTableTitle')}
+              onClick={() => setShowCreateTableModal(true)}
+            >
+              <Icon name="plus" />
+            </button>
+          )}
         </div>
         <SearchBar
           compact
@@ -233,114 +391,137 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
           <button
             className={`ufv-db-tab ${activeTab === 'erd' ? 'ufv-db-tab-active' : ''}`}
             onClick={() => setActiveTab('erd')}
-            disabled={payload.tables.length === 0}
+            disabled={dump.tables.length === 0}
           >
             ERD
           </button>
           <button
+            type="button"
             className={`ufv-db-tab ${activeTab === 'source' ? 'ufv-db-tab-active' : ''}`}
             onClick={() => setActiveTab('source')}
           >
             {t('sqlDump.sourceTab')}
           </button>
-          <span className="ufv-spacer" />
-          {onOpenText && (
-            <button className="ufv-btn" onClick={onOpenText}>
-              {t('sqlDump.editAsText')}
-            </button>
-          )}
         </nav>
+
+        {opError && (
+          <div className="ufv-banner">
+            <span className="ufv-inline-icon">
+              <Icon name="alert" />
+              <span>{opError}</span>
+            </span>
+            <button type="button" className="ufv-btn ufv-btn-ghost" onClick={() => setOpError(null)}>
+              <Icon name="close" />
+            </button>
+          </div>
+        )}
 
         {activeTab === 'overview' && (
           <div className="ufv-db-scroll">
             <div className="ufv-banner ufv-banner-info">
-              <span>ℹ {payload.dialectNote}</span>
+              <span className="ufv-inline-icon">
+                <Icon name="info" />
+                <span>{dump.dialectNote}</span>
+              </span>
             </div>
 
             <div className="ufv-db-stats-grid">
               <div className="ufv-stat-card">
                 <span className="ufv-stat-label">{t('sqlDump.dialectEngine')}</span>
-                <strong className="ufv-stat-val">{payload.serverVersion ?? dialectLabel}</strong>
+                <strong className="ufv-stat-val">{dump.serverVersion ?? dialectLabel}</strong>
               </div>
               <div className="ufv-stat-card">
                 <span className="ufv-stat-label">{t('sqlDump.dumpTool')}</span>
-                <strong className="ufv-stat-val">{payload.dumpToolVersion ?? '—'}</strong>
+                <strong className="ufv-stat-val">{dump.dumpToolVersion ?? '—'}</strong>
               </div>
               <div className="ufv-stat-card">
                 <span className="ufv-stat-label">{t('sqlDump.database')}</span>
-                <strong className="ufv-stat-val">{payload.databaseName ?? '—'}</strong>
+                <strong className="ufv-stat-val">{dump.databaseName ?? '—'}</strong>
               </div>
               <div className="ufv-stat-card">
                 <span className="ufv-stat-label">{t('sqlDump.charsetEncoding')}</span>
                 <strong className="ufv-stat-val">
-                  {[payload.charset, payload.encoding].filter(Boolean).join(' / ') || '—'}
+                  {[dump.charset, dump.encoding].filter(Boolean).join(' / ') || '—'}
                 </strong>
               </div>
               <div className="ufv-stat-card">
                 <span className="ufv-stat-label">{t('sqlite.statTablesViews')}</span>
                 <strong className="ufv-stat-val">
-                  {payload.tables.length} / {payload.views.length}
+                  {dump.tables.length} / {dump.views.length}
                 </strong>
               </div>
               <div className="ufv-stat-card">
                 <span className="ufv-stat-label">{t('sqlite.statIndexesTriggers')}</span>
                 <strong className="ufv-stat-val">
-                  {payload.indexes.length} / {payload.triggers.length}
+                  {dump.indexes.length} / {dump.triggers.length}
                 </strong>
               </div>
               <div className="ufv-stat-card">
                 <span className="ufv-stat-label">{t('sqlDump.statementsParsed')}</span>
-                <strong className="ufv-stat-val">{payload.statementCount}</strong>
+                <strong className="ufv-stat-val">{dump.statementCount}</strong>
               </div>
               <div className="ufv-stat-card">
                 <span className="ufv-stat-label">{t('sqlDump.scanned')}</span>
                 <strong className="ufv-stat-val">
-                  {(payload.totalBytesScanned / 1024).toFixed(1)} KB
-                  {payload.scanTruncated ? ' (cap)' : ''}
+                  {(dump.totalBytesScanned / 1024).toFixed(1)} KB
+                  {dump.scanTruncated ? ' (cap)' : ''}
                 </strong>
               </div>
             </div>
 
-            {payload.tables.length > 0 && (
+            {dump.tables.length > 0 && (
               <div className="ufv-info-card ufv-db-section">
-                <h4>{t('sqlDump.tablesOverview')}</h4>
-                <table className="ufv-table ufv-db-mini-table">
-                  <thead>
-                    <tr>
-                      <th>{t('sqlDump.colTable')}</th>
-                      <th>{t('sqlDump.colCols')}</th>
-                      <th>{t('sqlDump.colPk')}</th>
-                      <th>{t('sqlDump.colFks')}</th>
-                      <th>{t('sqlDump.colEngine')}</th>
-                      <th>{t('sqlDump.colInsertRows')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {payload.tables.map((tRow) => (
-                      <tr key={tRow.name}>
-                        <td>
-                          <button
-                            className="ufv-link-btn"
-                            onClick={() => {
-                              setActiveTableName(tRow.name);
-                              setActiveTab('structure');
-                            }}
-                          >
-                            {tRow.name}
-                          </button>
-                        </td>
-                        <td>{tRow.columns.length}</td>
-                        <td>{tRow.primaryKey.join(', ') || '—'}</td>
-                        <td>{tRow.foreignKeys.length}</td>
-                        <td>{tRow.engine ?? '—'}</td>
-                        <td>
-                          {tRow.totalInsertedRowsSeen}
-                          {tRow.sampleTruncated ? '+' : ''}
-                        </td>
+                <div className="ufv-db-section-head">
+                  <h4>{t('sqlDump.tablesOverview')}</h4>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      className="ufv-btn"
+                      onClick={() => setShowCreateTableModal(true)}
+                    >
+                      {t('sqlDump.newTableBtn')}
+                    </button>
+                  )}
+                </div>
+                <div className="ufv-table-scroll">
+                  <table className="ufv-table ufv-db-mini-table">
+                    <thead>
+                      <tr>
+                        <th>{t('sqlDump.colTable')}</th>
+                        <th>{t('sqlDump.colCols')}</th>
+                        <th>{t('sqlDump.colPk')}</th>
+                        <th>{t('sqlDump.colFks')}</th>
+                        <th>{t('sqlDump.colEngine')}</th>
+                        <th>{t('sqlDump.colInsertRows')}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {dump.tables.map((tRow) => (
+                        <tr key={tRow.name}>
+                          <td>
+                            <button
+                              className="ufv-link-btn"
+                              onClick={() => {
+                                setActiveTableName(tRow.name);
+                                setActiveTab('structure');
+                              }}
+                            >
+                              {tRow.name}
+                            </button>
+                          </td>
+                          <td>{tRow.columns.length}</td>
+                          <td>{tRow.primaryKey.join(', ') || '—'}</td>
+                          <td>{tRow.foreignKeys.length}</td>
+                          <td>{tRow.engine ?? '—'}</td>
+                          <td>
+                            {tRow.totalInsertedRowsSeen}
+                            {tRow.sampleTruncated ? '+' : ''}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </div>
@@ -357,95 +538,116 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
             </div>
 
             <div className="ufv-info-card ufv-db-section">
-              <h4>{t('common.columns', { count: activeTable.columns.length })}</h4>
-              <table className="ufv-table ufv-db-mini-table">
-                <thead>
-                  <tr>
-                    <th>{t('sqlite.colName')}</th>
-                    <th>{t('sqlite.colType')}</th>
-                    <th>{t('sqlite.colConstraints')}</th>
-                    <th>{t('sqlite.colDefault')}</th>
-                    <th>{t('sqlDump.colComment')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {activeTable.columns.map((c) => {
-                    const isFk = activeTable.foreignKeys.some((fk) => fk.columns.includes(c.name));
-                    return (
-                      <tr key={c.name}>
-                        <td>
-                          <strong>{c.name}</strong>
-                        </td>
-                        <td>{c.type || 'ANY'}</td>
-                        <td className="ufv-db-badges">
-                          {c.primaryKey && <span className="ufv-key-pill ufv-key-pk">PK</span>}
-                          {isFk && <span className="ufv-key-pill ufv-key-fk">FK</span>}
-                          {c.unique && <span className="ufv-key-pill">UQ</span>}
-                          {c.autoIncrement && <span className="ufv-key-pill">AI</span>}
-                          {c.notNull && <span className="ufv-key-pill">NOT NULL</span>}
-                        </td>
-                        <td>{c.defaultValue ?? '—'}</td>
-                        <td>{c.comment ?? '—'}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <div className="ufv-db-section-head">
+                <h4>{t('common.columns', { count: activeTable.columns.length })}</h4>
+                {canEdit && (
+                  <button
+                    type="button"
+                    className="ufv-btn"
+                    onClick={() => setShowAddColModal(true)}
+                  >
+                    {t('sqlDump.addColBtn')}
+                  </button>
+                )}
+              </div>
+              <div className="ufv-table-scroll">
+                <table className="ufv-table ufv-db-mini-table">
+                  <thead>
+                    <tr>
+                      <th>{t('sqlite.colName')}</th>
+                      <th>{t('sqlite.colType')}</th>
+                      <th>{t('sqlite.colConstraints')}</th>
+                      <th>{t('sqlite.colDefault')}</th>
+                      <th>{t('sqlDump.colComment')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeTable.columns.map((c) => {
+                      const isFk = activeTable.foreignKeys.some((fk) =>
+                        fk.columns.some((fc) => fc.toLowerCase() === c.name.toLowerCase()),
+                      );
+                      return (
+                        <tr key={c.name}>
+                          <td>
+                            <strong>{c.name}</strong>
+                          </td>
+                          <td>{c.type || 'ANY'}</td>
+                          <td>
+                            <div className="ufv-db-badges">
+                              {c.primaryKey && <span className="ufv-key-pill ufv-key-pk">PK</span>}
+                              {isFk && <span className="ufv-key-pill ufv-key-fk">FK</span>}
+                              {c.autoIncrement && <span className="ufv-key-pill">AI</span>}
+                              {c.unique && <span className="ufv-key-pill">UQ</span>}
+                              {c.notNull && <span className="ufv-key-pill">NOT NULL</span>}
+                            </div>
+                          </td>
+                          <td>{c.defaultValue ?? '—'}</td>
+                          <td>{c.comment ?? '—'}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             {activeTable.foreignKeys.length > 0 && (
               <div className="ufv-info-card ufv-db-section">
                 <h4>{t('sqlDump.fkSection', { count: activeTable.foreignKeys.length })}</h4>
-                <table className="ufv-table ufv-db-mini-table">
-                  <thead>
-                    <tr>
-                      <th>{t('sqlite.idxName')}</th>
-                      <th>{t('sqlite.fkFrom')}</th>
-                      <th>{t('sqlite.fkRef')}</th>
-                      <th>ON DELETE</th>
-                      <th>ON UPDATE</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activeTable.foreignKeys.map((fk, i) => (
-                      <tr key={i}>
-                        <td>{fk.name ?? '—'}</td>
-                        <td>{fk.columns.join(', ')}</td>
-                        <td>
-                          {fk.refTable} ({fk.refColumns.join(', ')})
-                        </td>
-                        <td>{fk.onDelete ?? '—'}</td>
-                        <td>{fk.onUpdate ?? '—'}</td>
+                <div className="ufv-table-scroll">
+                  <table className="ufv-table ufv-db-mini-table">
+                    <thead>
+                      <tr>
+                        <th>{t('sqlite.idxName')}</th>
+                        <th>{t('sqlite.fkFrom')}</th>
+                        <th>{t('sqlite.fkRef')}</th>
+                        <th>ON DELETE</th>
+                        <th>ON UPDATE</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {activeTable.foreignKeys.map((fk, idx) => (
+                        <tr key={idx}>
+                          <td>{fk.name ?? `fk_${idx + 1}`}</td>
+                          <td>{fk.columns.join(', ')}</td>
+                          <td>
+                            {fk.refTable} ({fk.refColumns.join(', ')})
+                          </td>
+                          <td>{fk.onDelete ?? '—'}</td>
+                          <td>{fk.onUpdate ?? '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
 
             {tableIndexes.length > 0 && (
               <div className="ufv-info-card ufv-db-section">
                 <h4>{t('common.indexes', { count: tableIndexes.length })}</h4>
-                <table className="ufv-table ufv-db-mini-table">
-                  <thead>
-                    <tr>
-                      <th>{t('sqlite.idxName')}</th>
-                      <th>{t('sqlite.idxUnique')}</th>
-                      <th>{t('sqlite.idxCols')}</th>
-                      <th>{t('sqlDump.idxSource')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tableIndexes.map((idx, i) => (
-                      <tr key={`${idx.name}_${i}`}>
-                        <td>{idx.name}</td>
-                        <td>{idx.unique ? 'UNIQUE' : '—'}</td>
-                        <td>{idx.columns.join(', ')}</td>
-                        <td>{idx.source}</td>
+                <div className="ufv-table-scroll">
+                  <table className="ufv-table ufv-db-mini-table">
+                    <thead>
+                      <tr>
+                        <th>{t('sqlite.idxName')}</th>
+                        <th>Unique</th>
+                        <th>{t('sqlite.idxCols')}</th>
+                        <th>{t('sqlDump.idxSource')}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {tableIndexes.map((idx) => (
+                        <tr key={`${idx.name}_${idx.source}`}>
+                          <td>{idx.name}</td>
+                          <td>{idx.unique ? 'UNIQUE' : '—'}</td>
+                          <td>{idx.columns.join(', ')}</td>
+                          <td>{idx.source}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
 
@@ -464,8 +666,38 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
             )}
 
             <div className="ufv-info-card ufv-db-section">
-              <h4>{t('common.rawDdl')}</h4>
-              <pre className="ufv-code-pre ufv-enc-pre">{activeTable.rawDdl}</pre>
+              <div className="ufv-db-section-head">
+                <h4>{t('common.rawDdl')}</h4>
+                {canEdit && activeTable.ddlSpan && (
+                  <button
+                    type="button"
+                    className="ufv-btn ufv-btn-primary"
+                    disabled={!ddlDirty}
+                    onClick={() =>
+                      sendMutation({
+                        op: 'updateTableDdl',
+                        tableName: activeTable.name,
+                        ddl: ddlDraft,
+                      })
+                    }
+                  >
+                    {t('sqlDump.applyDdl')}
+                  </button>
+                )}
+              </div>
+              {canEdit && activeTable.ddlSpan ? (
+                <textarea
+                  className="ufv-textarea"
+                  value={ddlDraft}
+                  spellCheck={false}
+                  onChange={(e) => {
+                    setDdlDraft(e.target.value);
+                    setDdlDirty(true);
+                  }}
+                />
+              ) : (
+                <pre className="ufv-code-pre ufv-enc-pre">{activeTable.rawDdl}</pre>
+              )}
             </div>
           </div>
         )}
@@ -498,12 +730,18 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
                   </select>
                 }
               />
+              {canEdit && (
+                <button type="button" className="ufv-btn ufv-btn-primary" onClick={openInsertModal}>
+                  {t('sqlDump.addRowBtn')}
+                </button>
+              )}
               <span className="ufv-meta-muted">
                 {t('sqlDump.showingSample', {
                   shown: filteredSampleRows.length,
                   total: activeTable.totalInsertedRowsSeen,
                 })}
                 {activeTable.sampleTruncated ? t('sqlDump.sampleTruncated') : ''}
+                {canEdit && activeTable.sampleRowSpans?.length ? ` · ${t('sqlDump.browseEditHint')}` : ''}
               </span>
               <span className="ufv-spacer" />
               <button className="ufv-btn" onClick={copyTableMd} disabled={activeTable.sampleRows.length === 0}>
@@ -520,37 +758,104 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
                         {col}
                       </th>
                     ))}
+                    {canEdit && <th></th>}
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredSampleRows.map(({ row, idx: origIdx }) => (
-                    <tr key={origIdx}>
-                      <td className="ufv-row-num">{origIdx + 1}</td>
-                      {activeTable.sampleColumns.map((_, cIdx) => {
-                        const v = row[cIdx];
-                        const str = formatCell(v);
-                        return (
-                          <td key={cIdx}>
-                            {v === null || v === undefined ? (
-                              <span className="ufv-null-badge">NULL</span>
-                            ) : rowQuery.trim() && (rowFilterCol < 0 || rowFilterCol === cIdx) ? (
-                              <HighlightText
-                                text={str}
-                                query={rowQuery}
-                                matchExact={rowMatchExact}
-                                useRegex={rowUseRegex}
-                              />
-                            ) : (
-                              str
+                  {filteredSampleRows.map(({ row, idx: origIdx }) => {
+                    const rowSpan = activeTable.sampleRowSpans?.[origIdx];
+                    return (
+                      <tr key={origIdx}>
+                        <td className="ufv-row-num">{origIdx + 1}</td>
+                        {activeTable.sampleColumns.map((_, cIdx) => {
+                          const v = row[cIdx];
+                          const str = formatCell(v);
+                          const isEditing =
+                            canEdit && editingCell?.rowIdx === origIdx && editingCell?.colIdx === cIdx;
+                          const cellEditable = Boolean(canEdit && rowSpan?.cellSpans[cIdx]);
+                          return (
+                            <td
+                              key={cIdx}
+                              onDoubleClick={() => {
+                                if (!cellEditable) return;
+                                setEditingCell({ rowIdx: origIdx, colIdx: cIdx });
+                                setEditCellNull(v === null || v === undefined);
+                                setEditCellVal(v === null || v === undefined ? '' : str);
+                              }}
+                            >
+                              {isEditing ? (
+                                <div className="ufv-inline-edit-wrap">
+                                  <input
+                                    className="ufv-cell-input"
+                                    autoFocus
+                                    disabled={editCellNull}
+                                    value={editCellVal}
+                                    onChange={(e) => setEditCellVal(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        commitInlineCell();
+                                      } else if (e.key === 'Escape') {
+                                        setEditingCell(null);
+                                      }
+                                    }}
+                                  />
+                                  <label className="ufv-null-toggle">
+                                    <input
+                                      type="checkbox"
+                                      checked={editCellNull}
+                                      onChange={(e) => setEditCellNull(e.target.checked)}
+                                    />
+                                    NULL
+                                  </label>
+                                  <button type="button" className="ufv-btn ufv-btn-primary" onClick={commitInlineCell}>
+                                    <Icon name="check" />
+                                  </button>
+                                  <button type="button" className="ufv-btn ufv-btn-ghost" onClick={() => setEditingCell(null)}>
+                                    <Icon name="close" />
+                                  </button>
+                                </div>
+                              ) : v === null || v === undefined ? (
+                                <span className="ufv-null-badge">NULL</span>
+                              ) : rowQuery.trim() && (rowFilterCol < 0 || rowFilterCol === cIdx) ? (
+                                <HighlightText
+                                  text={str}
+                                  query={rowQuery}
+                                  matchExact={rowMatchExact}
+                                  useRegex={rowUseRegex}
+                                />
+                              ) : (
+                                str
+                              )}
+                            </td>
+                          );
+                        })}
+                        {canEdit && (
+                          <td>
+                            {rowSpan && (
+                              <button
+                                type="button"
+                                className="ufv-btn ufv-btn-ghost"
+                                title={t('sqlDump.deleteRowTitle')}
+                                onClick={() =>
+                                  sendMutation({
+                                    op: 'deleteRow',
+                                    tableName: activeTable.name,
+                                    rowIndex: origIdx,
+                                  })
+                                }
+                              >
+                                <Icon name="trash" />
+                              </button>
                             )}
                           </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
+                        )}
+                      </tr>
+                    );
+                  })}
                   {filteredSampleRows.length === 0 && (
                     <tr>
-                      <td colSpan={activeTable.sampleColumns.length + 1} className="ufv-meta-muted">
+                      <td colSpan={activeTable.sampleColumns.length + (canEdit ? 2 : 1)} className="ufv-meta-muted">
                         {rowQuery.trim()
                           ? t('sheet.filterNoMatches', { query: rowQuery.trim() })
                           : t('sqlDump.noInserts')}
@@ -578,84 +883,300 @@ export default function SqlDumpViewer({ payload, onOpenText }: Props) {
         {activeTab === 'source' && (
           <div className="ufv-db-browse">
             <div className="ufv-sheet-bar">
-              <SearchBar
-                bindCtrlF
-                query={sourceQuery}
-                onQueryChange={(q) => {
-                  setSourceQuery(q);
-                  setSourceMatchIdx(0);
-                }}
-                matchExact={sourceExact}
-                onToggleExact={() => setSourceExact((v) => !v)}
-                useRegex={sourceRegex}
-                onToggleRegex={() => setSourceRegex((v) => !v)}
-                matchCount={sourceQuery.trim() ? sourceSearch.matchingLineIndices.length : undefined}
-                activeMatch={
-                  sourceSearch.matchingLineIndices.length > 0
-                    ? sourceMatchIdx % sourceSearch.matchingLineIndices.length
-                    : undefined
-                }
-                onPrev={() =>
-                  setSourceMatchIdx((i) =>
-                    sourceSearch.matchingLineIndices.length > 0
-                      ? (i - 1 + sourceSearch.matchingLineIndices.length) % sourceSearch.matchingLineIndices.length
-                      : 0,
-                  )
-                }
-                onNext={() =>
-                  setSourceMatchIdx((i) =>
-                    sourceSearch.matchingLineIndices.length > 0
-                      ? (i + 1) % sourceSearch.matchingLineIndices.length
-                      : 0,
-                  )
-                }
-                error={sourceSearch.error}
-                trailing={
+              {canEdit ? (
+                <>
+                  <span className="ufv-meta-muted">{t('sqlDump.sourceEditHint')}</span>
+                  <span className="ufv-spacer" />
                   <button
                     type="button"
-                    className={`ufv-btn ufv-btn-ghost ${sourceFilterLines ? 'ufv-btn-active' : ''}`}
-                    title={t('search.filterLinesTitle')}
-                    onClick={() => setSourceFilterLines((v) => !v)}
+                    className="ufv-btn ufv-btn-primary"
+                    disabled={!sourceDraftDirty}
+                    onClick={() => sendMutation({ op: 'replaceSource', content: sourceDraft })}
                   >
-                    {t('search.filterLinesBtn')}
+                    {t('sqlDump.applySource')}
                   </button>
-                }
-              />
-            </div>
-            <div className="ufv-db-scroll">
-              {sourceQuery.trim() ? (
-                <div className="ufv-line-list">
-                  {(sourceFilterLines
-                    ? sourceSearch.matchingLineIndices
-                    : sourceSearch.lines.map((_, idx) => idx)
-                  ).map((lineIdx) => {
-                    const activeLine =
-                      sourceSearch.matchingLineIndices.length > 0
-                        ? sourceSearch.matchingLineIndices[sourceMatchIdx % sourceSearch.matchingLineIndices.length]
-                        : -1;
-                    return (
-                      <div key={lineIdx} className="ufv-line-row">
-                        <span className="ufv-line-num">{lineIdx + 1}</span>
-                        <span className="ufv-line-text">
-                          <HighlightText
-                            text={sourceSearch.lines[lineIdx]}
-                            query={sourceQuery}
-                            matchExact={sourceExact}
-                            useRegex={sourceRegex}
-                            activeMatchIndex={lineIdx === activeLine ? 0 : -1}
-                          />
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
+                </>
               ) : (
-                <pre className="ufv-code-pre ufv-enc-pre">{rawSourceText}</pre>
+                <SearchBar
+                  bindCtrlF
+                  query={sourceQuery}
+                  onQueryChange={(q) => {
+                    setSourceQuery(q);
+                    setSourceMatchIdx(0);
+                  }}
+                  matchExact={sourceExact}
+                  onToggleExact={() => setSourceExact((v) => !v)}
+                  useRegex={sourceRegex}
+                  onToggleRegex={() => setSourceRegex((v) => !v)}
+                  matchCount={sourceQuery.trim() ? sourceSearch.matchingLineIndices.length : undefined}
+                  activeMatch={
+                    sourceSearch.matchingLineIndices.length > 0
+                      ? sourceMatchIdx % sourceSearch.matchingLineIndices.length
+                      : undefined
+                  }
+                  onPrev={() =>
+                    setSourceMatchIdx((i) =>
+                      sourceSearch.matchingLineIndices.length > 0
+                        ? (i - 1 + sourceSearch.matchingLineIndices.length) % sourceSearch.matchingLineIndices.length
+                        : 0,
+                    )
+                  }
+                  onNext={() =>
+                    setSourceMatchIdx((i) =>
+                      sourceSearch.matchingLineIndices.length > 0
+                        ? (i + 1) % sourceSearch.matchingLineIndices.length
+                        : 0,
+                    )
+                  }
+                  error={sourceSearch.error}
+                  trailing={
+                    <button
+                      type="button"
+                      className={`ufv-btn ufv-btn-ghost ${sourceFilterLines ? 'ufv-btn-active' : ''}`}
+                      title={t('search.filterLinesTitle')}
+                      onClick={() => setSourceFilterLines((v) => !v)}
+                    >
+                      {t('search.filterLinesBtn')}
+                    </button>
+                  }
+                />
               )}
             </div>
+            {canEdit ? (
+              <textarea
+                className="ufv-textarea-full"
+                value={sourceDraft}
+                spellCheck={false}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setSourceDraft(next);
+                  setSourceDraftDirty(true);
+                  getVsCodeApi().postMessage({ type: 'updateTextContent', content: next });
+                }}
+              />
+            ) : (
+              <div className="ufv-db-scroll">
+                {sourceQuery.trim() ? (
+                  <div className="ufv-line-list">
+                    {(sourceFilterLines
+                      ? sourceSearch.matchingLineIndices
+                      : sourceSearch.lines.map((_, idx) => idx)
+                    ).map((lineIdx) => {
+                      const activeLine =
+                        sourceSearch.matchingLineIndices.length > 0
+                          ? sourceSearch.matchingLineIndices[sourceMatchIdx % sourceSearch.matchingLineIndices.length]
+                          : -1;
+                      return (
+                        <div key={lineIdx} className="ufv-line-row">
+                          <span className="ufv-line-num">{lineIdx + 1}</span>
+                          <span className="ufv-line-text">
+                            <HighlightText
+                              text={sourceSearch.lines[lineIdx]}
+                              query={sourceQuery}
+                              matchExact={sourceExact}
+                              useRegex={sourceRegex}
+                              activeMatchIndex={lineIdx === activeLine ? 0 : -1}
+                            />
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <pre className="ufv-code-pre ufv-enc-pre">{rawSourceText}</pre>
+                )}
+              </div>
+            )}
           </div>
         )}
       </main>
+
+      {showInsertModal && activeTable && (
+        <div className="ufv-modal-backdrop" onClick={() => setShowInsertModal(false)}>
+          <div className="ufv-modal" onClick={(e) => e.stopPropagation()}>
+            <h3 className="ufv-modal-title">{t('sqlite.insertModalTitle', { table: activeTable.name })}</h3>
+            <div className="ufv-form-grid">
+              {(activeTable.sampleColumns.length > 0
+                ? activeTable.sampleColumns
+                : activeTable.columns.map((c) => c.name)
+              ).map((colName) => {
+                const colDef = activeTable.columns.find((c) => c.name.toLowerCase() === colName.toLowerCase());
+                return (
+                  <div key={colName} className="ufv-form-row">
+                    <div className="ufv-form-label">
+                      <strong>{colName}</strong>
+                      <span className="ufv-meta-muted">
+                        {colDef?.type || 'TEXT'}
+                        {colDef?.primaryKey ? ' · PK' : ''}
+                        {colDef?.notNull ? ' · NOT NULL' : ''}
+                      </span>
+                    </div>
+                    <div className="ufv-form-control">
+                      <input
+                        className="ufv-input ufv-grow"
+                        disabled={Boolean(insertNulls[colName])}
+                        value={insertValues[colName] ?? ''}
+                        placeholder={colDef?.defaultValue ?? ''}
+                        onChange={(e) => setInsertValues((prev) => ({ ...prev, [colName]: e.target.value }))}
+                      />
+                      <label className="ufv-null-toggle">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(insertNulls[colName])}
+                          onChange={(e) => setInsertNulls((prev) => ({ ...prev, [colName]: e.target.checked }))}
+                        />
+                        NULL
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="ufv-modal-actions">
+              <button type="button" className="ufv-btn" onClick={() => setShowInsertModal(false)}>
+                {t('common.cancel')}
+              </button>
+              <button type="button" className="ufv-btn ufv-btn-primary" onClick={submitInsertRow}>
+                {t('sqlite.insertSubmitBtn')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showAddColModal && activeTable && (
+        <div className="ufv-modal-backdrop" onClick={() => setShowAddColModal(false)}>
+          <div className="ufv-modal ufv-modal-sm" onClick={(e) => e.stopPropagation()}>
+            <h3 className="ufv-modal-title">{t('sqlite.addColModalTitle', { table: activeTable.name })}</h3>
+            <div className="ufv-form-grid">
+              <input
+                className="ufv-input"
+                placeholder={t('sqlite.newColPlaceholder')}
+                value={newColName}
+                onChange={(e) => setNewColName(e.target.value)}
+              />
+              <input
+                className="ufv-input"
+                placeholder="VARCHAR(100) / INT / TEXT"
+                value={newColType}
+                onChange={(e) => setNewColType(e.target.value)}
+              />
+              <input
+                className="ufv-input"
+                placeholder={t('sqlite.defaultOptionalPlaceholder')}
+                value={newColDefault}
+                onChange={(e) => setNewColDefault(e.target.value)}
+              />
+              <label className="ufv-null-toggle">
+                <input
+                  type="checkbox"
+                  checked={newColNotNull}
+                  onChange={(e) => setNewColNotNull(e.target.checked)}
+                />
+                NOT NULL
+              </label>
+            </div>
+            <div className="ufv-modal-actions">
+              <button type="button" className="ufv-btn" onClick={() => setShowAddColModal(false)}>
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                className="ufv-btn ufv-btn-primary"
+                disabled={!newColName.trim()}
+                onClick={submitAddColumn}
+              >
+                {t('sqlite.addColSubmit')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showCreateTableModal && (
+        <div className="ufv-modal-backdrop" onClick={() => setShowCreateTableModal(false)}>
+          <div className="ufv-modal" onClick={(e) => e.stopPropagation()}>
+            <h3 className="ufv-modal-title">{t('sqlite.createTableTitle')}</h3>
+            <div className="ufv-form-grid">
+              <input
+                className="ufv-input"
+                placeholder={t('sqlite.tableNamePlaceholder')}
+                value={newTableName}
+                onChange={(e) => setNewTableName(e.target.value)}
+              />
+              <div className="ufv-col-draft-list">
+                {newTableCols.map((c, idx) => (
+                  <div key={idx} className="ufv-col-draft-row">
+                    <input
+                      className="ufv-input"
+                      placeholder={t('sqlite.colNamePlaceholder')}
+                      value={c.name}
+                      onChange={(e) =>
+                        setNewTableCols((prev) => prev.map((it, i) => (i === idx ? { ...it, name: e.target.value } : it)))
+                      }
+                    />
+                    <input
+                      className="ufv-input"
+                      value={c.type ?? 'TEXT'}
+                      onChange={(e) =>
+                        setNewTableCols((prev) => prev.map((it, i) => (i === idx ? { ...it, type: e.target.value } : it)))
+                      }
+                    />
+                    <label className="ufv-null-toggle">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(c.primaryKey)}
+                        onChange={(e) =>
+                          setNewTableCols((prev) => prev.map((it, i) => (i === idx ? { ...it, primaryKey: e.target.checked } : it)))
+                        }
+                      />
+                      PK
+                    </label>
+                    <label className="ufv-null-toggle">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(c.notNull)}
+                        onChange={(e) =>
+                          setNewTableCols((prev) => prev.map((it, i) => (i === idx ? { ...it, notNull: e.target.checked } : it)))
+                        }
+                      />
+                      NN
+                    </label>
+                    <button
+                      type="button"
+                      className="ufv-btn ufv-btn-ghost"
+                      disabled={newTableCols.length <= 1}
+                      onClick={() => setNewTableCols((prev) => prev.filter((_, i) => i !== idx))}
+                    >
+                      <Icon name="close" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="ufv-btn"
+                onClick={() => setNewTableCols((prev) => [...prev, { name: '', type: 'VARCHAR(100)' }])}
+              >
+                {t('sqlite.addColDraftBtn')}
+              </button>
+            </div>
+            <div className="ufv-modal-actions">
+              <button type="button" className="ufv-btn" onClick={() => setShowCreateTableModal(false)}>
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                className="ufv-btn ufv-btn-primary"
+                disabled={!newTableName.trim() || !newTableCols.some((c) => c.name.trim())}
+                onClick={submitCreateTable}
+              >
+                {t('sqlite.createTableSubmit')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

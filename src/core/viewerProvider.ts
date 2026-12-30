@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { createHexPayload, readHexChunk } from '../adapters/hexAdapter';
 import { createMediaPayload } from '../adapters/mediaAdapter';
 import { createPdfPayload } from '../adapters/pdfAdapter';
+import { parseSqlDump } from '../adapters/sqlDumpParser';
 import { createSqlitePayload } from '../adapters/sqliteAdapter';
 import type { ParsedWorkbook } from '../adapters/spreadsheetAdapter';
 import {
@@ -34,6 +35,7 @@ import type {
   PresentationSlide,
   ResolvedLocale,
   SafeMarkdownExport,
+  SqlDumpPayload,
   SqliteBrowseData,
   SqliteIntegrityData,
   SqliteOverviewInfo,
@@ -47,6 +49,7 @@ import type {
   WebviewToHostMessage,
 } from './protocol';
 import { buildSafeDbTableMarkdown } from './sqliteHelpers';
+import { applySqlDumpMutation } from './sqlDumpMutations';
 import { parseHexPattern, searchHexStream } from './hexSearch';
 import { deleteHotExitBackup, readHotExitBackup, writeHotExitBackup } from './hotExitStore';
 import { filterSheetRows, formatRowsAsTsv, invalidateSheetSearchIndex } from './spreadsheetSearch';
@@ -104,6 +107,7 @@ interface SessionResources {
   cachedPdfBytes?: Uint8Array;
   cachedZipBytes?: Uint8Array;
   cachedTextContent?: string;
+  cachedSqlDumpPayload?: SqlDumpPayload;
   sqliteClient?: SqliteWorkerClient;
   sqliteHasActiveWal?: boolean;
   activeSqlQueryId?: string;
@@ -297,7 +301,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
             originalUri: document.uri.toString(),
             bytesBase64: Buffer.from(session.cachedZipBytes).toString('base64'),
           });
-        } else if ((kind === 'text' || kind === 'svg') && session.cachedTextContent !== undefined) {
+        } else if ((kind === 'text' || kind === 'svg' || kind === 'sqlDump') && session.cachedTextContent !== undefined) {
           await writeHotExitBackup(destPath, {
             viewerKind: kind,
             originalUri: document.uri.toString(),
@@ -621,15 +625,11 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           uiLanguage: this.getUiLanguage(),
           resolvedLocale: loc,
           editMode: session.editMode,
-          editLockReason: !isTrusted
-            ? tHost(loc, 'lockUntrusted')
-            : targetKind === 'sqlDump'
-              ? tHost(loc, 'lockSqlDump')
-              : undefined,
+          editLockReason: !isTrusted ? tHost(loc, 'lockUntrusted') : undefined,
           confirmBeforeEdit,
           isLegacyFormat: detected.isLegacyFormat,
           saveTargetExt: detected.saveTargetExt,
-          canDirectSave: isTrusted && !detected.isLegacyFormat && targetKind !== 'sqlDump',
+          canDirectSave: isTrusted && !detected.isLegacyFormat,
           viewerKind: targetKind,
           availableViews: detected.availableViews,
         };
@@ -897,6 +897,19 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         if (resp.payload.kind === 'presentation') session.cachedSlides = resp.payload.slides;
         if (resp.payload.kind === 'text') session.cachedTextContent = resp.payload.content;
         if (resp.payload.kind === 'svg') session.cachedTextContent = resp.payload.rawXml;
+        if (resp.payload.kind === 'sqlDump') {
+          session.cachedSqlDumpPayload = resp.payload;
+          if (resp.payload.rawSourceEditable && resp.payload.rawSourcePreview !== undefined) {
+            session.cachedTextContent = resp.payload.rawSourcePreview;
+          } else {
+            session.cachedTextContent = undefined;
+            if (isTrusted) {
+              session.editLockReason = tHost(loc, 'lockSqlDump');
+              metadata.editLockReason = session.editLockReason;
+              metadata.canDirectSave = false;
+            }
+          }
+        }
         if (targetKind === 'archive' || targetKind === 'xapk') session.cachedZipBytes = rawBytes;
         if ('markdownExport' in resp.payload && resp.payload.markdownExport) {
           session.lastMarkdownExport = resp.payload.markdownExport;
@@ -966,6 +979,14 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
                 warnings: [...resp.payload.warnings, hotExitWarn],
               };
             }
+            restored = true;
+          } else if (targetKind === 'sqlDump' && hotBackup.textContent !== undefined) {
+            session.cachedTextContent = hotBackup.textContent;
+            const reparsed = parseSqlDump(hotBackup.textContent, accessor.fileName, metadata.sha256Short);
+            reparsed.warnings = [...reparsed.warnings, hotExitWarn];
+            session.cachedSqlDumpPayload = reparsed;
+            resp.payload = reparsed;
+            session.lastMarkdownExport = reparsed.markdownExport;
             restored = true;
           } else if (targetKind === 'archive' && hotBackup.bytesBase64) {
             const restoredZip = new Uint8Array(Buffer.from(hotBackup.bytesBase64, 'base64'));
@@ -1167,14 +1188,6 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
               type: 'editModeChanged',
               mode: 'view',
               reason: session.editLockReason ?? tHost(loc, 'lockWalEditAttempt'),
-            });
-            return;
-          }
-          if (session.lastMetadata?.viewerKind === 'sqlDump') {
-            post({
-              type: 'editModeChanged',
-              mode: 'view',
-              reason: tHost(loc, 'lockSqlDumpEditAttempt'),
             });
             return;
           }
@@ -1982,6 +1995,49 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           break;
         }
 
+        case 'mutateSqlDump': {
+          if (!ensureEditable('actionEditSqlDump')) return;
+          if (session.cachedTextContent === undefined || !session.cachedSqlDumpPayload) {
+            post({
+              type: 'editModeChanged',
+              mode: 'view',
+              reason: tHost(this.getResolvedLocale(), 'lockSqlDumpEditAttempt'),
+            });
+            return;
+          }
+          const prevSql = session.cachedTextContent;
+          const prevPayload = session.cachedSqlDumpPayload;
+          const res = applySqlDumpMutation(prevSql, prevPayload, msg.mutation);
+          if (res.error) {
+            post({ type: 'sqlDumpUpdated', payload: prevPayload, error: res.error });
+            return;
+          }
+          const nextPayload = parseSqlDump(res.nextSql, accessor.fileName, session.lastMetadata?.sha256Short);
+          session.cachedTextContent = res.nextSql;
+          session.cachedSqlDumpPayload = nextPayload;
+          session.lastPayload = nextPayload;
+          session.lastMarkdownExport = nextPayload.markdownExport;
+          markDirty(
+            `SQL ${msg.mutation.op}`,
+            () => {
+              session.cachedTextContent = prevSql;
+              session.cachedSqlDumpPayload = prevPayload;
+              session.lastPayload = prevPayload;
+              session.lastMarkdownExport = prevPayload.markdownExport;
+              post({ type: 'sqlDumpUpdated', payload: prevPayload });
+            },
+            () => {
+              session.cachedTextContent = res.nextSql;
+              session.cachedSqlDumpPayload = nextPayload;
+              session.lastPayload = nextPayload;
+              session.lastMarkdownExport = nextPayload.markdownExport;
+              post({ type: 'sqlDumpUpdated', payload: nextPayload });
+            },
+          );
+          post({ type: 'sqlDumpUpdated', payload: nextPayload });
+          break;
+        }
+
         case 'updateTextContent': {
           if (!ensureEditable('actionEditText')) return;
           const prev = session.cachedTextContent ?? '';
@@ -2211,6 +2267,10 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     const meta = session.lastMetadata;
     if (!meta) return;
 
+    if (!forceSaveAs && !session.dirty && session.editMode !== 'edit') {
+      return;
+    }
+
     if (forceSaveAs || (meta.isLegacyFormat && meta.viewerKind !== 'hex')) {
       const targetExt = meta.saveTargetExt ?? meta.extension;
       const baseNoExt = basename(session.document.uri.fsPath, extname(session.document.uri.fsPath));
@@ -2234,6 +2294,10 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
   ): Promise<void> {
     const meta = session.lastMetadata;
     if (!meta) return;
+
+    if (isDirectOverwrite && !session.dirty && session.editMode !== 'edit') {
+      return;
+    }
 
     const loc = this.getResolvedLocale();
     const cfg = vscode.workspace.getConfiguration('universalViewer');
@@ -2313,7 +2377,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         outBytes = (await session.sqliteClient.call('exportBytes')) as Uint8Array;
         session.sqliteClient.updateCachedBytes(outBytes);
       } else if (
-        (meta.viewerKind === 'text' || meta.viewerKind === 'svg') &&
+        (meta.viewerKind === 'text' || meta.viewerKind === 'svg' || meta.viewerKind === 'sqlDump') &&
         session.cachedTextContent !== undefined
       ) {
         outBytes = new Uint8Array(Buffer.from(session.cachedTextContent, 'utf8'));
@@ -2342,6 +2406,16 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       session.document.backupId = undefined;
 
       void session.panel.webview.postMessage({ type: 'dirtyState', dirty: false } satisfies HostToWebviewMessage);
+      if (meta.viewerKind === 'sqlDump' && session.cachedTextContent !== undefined) {
+        const reparsed = parseSqlDump(session.cachedTextContent, session.accessor.fileName, meta.sha256Short);
+        session.cachedSqlDumpPayload = reparsed;
+        session.lastPayload = reparsed;
+        session.lastMarkdownExport = reparsed.markdownExport;
+        void session.panel.webview.postMessage({
+          type: 'sqlDumpUpdated',
+          payload: reparsed,
+        } satisfies HostToWebviewMessage);
+      }
       const savedMsg = tHost(loc, 'savedFileMsg', {
         name: basename(targetUri.fsPath || targetUri.path),
         bak: res.backupPath ? tHost(loc, 'savedBakSuffix') : '',

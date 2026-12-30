@@ -5,6 +5,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { HexChunkData, HexPayload } from '../../core/protocol';
 import { compileSmartMatcher } from '../../core/textSearch';
 import { HighlightText } from '../components/HighlightText';
+import { Icon } from '../components/Icons';
 import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
@@ -64,6 +65,10 @@ export default function HexViewer({ payload, canEdit }: Props) {
     setSelectedLocalIdx(0);
     setPatchedBytes(new Map());
   }, [payload]);
+
+  useEffect(() => {
+    setEditMode(canEdit);
+  }, [canEdit]);
 
   useEffect(() => {
     return onHostMessage((msg) => {
@@ -306,7 +311,7 @@ export default function HexViewer({ payload, canEdit }: Props) {
                     setSearchError(null);
                   }}
                 >
-                  ✕
+                  <Icon name="close" />
                 </button>
               )}
             </div>
@@ -361,18 +366,20 @@ export default function HexViewer({ payload, canEdit }: Props) {
               error={stringsError}
             />
           </div>
-          <pre className="ufv-code-pre">
-            {filteredStrings.length > 0 ? (
-              <HighlightText
-                text={filteredStrings.join('\n')}
-                query={stringsQuery}
-                matchExact={stringsExact}
-                useRegex={stringsRegex}
-              />
-            ) : (
-              t('hex.noStrings')
-            )}
-          </pre>
+          <div className="ufv-scroll-body">
+            <pre className="ufv-code-pre">
+              {filteredStrings.length > 0 ? (
+                <HighlightText
+                  text={filteredStrings.join('\n')}
+                  query={stringsQuery}
+                  matchExact={stringsExact}
+                  useRegex={stringsRegex}
+                />
+              ) : (
+                t('hex.noStrings')
+              )}
+            </pre>
+          </div>
         </div>
       ) : (
         <div className="ufv-hex-layout">

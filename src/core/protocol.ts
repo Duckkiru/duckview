@@ -459,6 +459,22 @@ export interface SqlDumpForeignKeyDto {
   onUpdate?: string;
 }
 
+export interface SqlDumpCharSpan {
+  start: number;
+  end: number;
+}
+
+export interface SqlDumpRowSpan {
+  tupleStart: number;
+  tupleEnd: number;
+  stmtStart: number;
+  stmtDelimiterEnd: number;
+  rowCountInStmt: number;
+  prevCommaPos?: number;
+  nextCommaPos?: number;
+  cellSpans: SqlDumpCharSpan[];
+}
+
 export interface SqlDumpTableDto {
   name: string;
   columns: SqlDumpColumnDto[];
@@ -468,7 +484,10 @@ export interface SqlDumpTableDto {
   engine?: string;
   charset?: string;
   rawDdl: string;
+  ddlSpan?: SqlDumpCharSpan;
+  lastInsertEnd?: number;
   sampleRows: unknown[][];
+  sampleRowSpans?: SqlDumpRowSpan[];
   sampleColumns: string[];
   totalInsertedRowsSeen: number;
   sampleTruncated: boolean;
@@ -515,6 +534,7 @@ export interface SqlDumpPayload {
   totalBytesScanned: number;
   statementCount: number;
   rawSourcePreview?: string;
+  rawSourceEditable?: boolean;
   markdownExport?: SafeMarkdownExport;
 }
 
@@ -669,6 +689,15 @@ export type ViewerPayload =
   | TextPayload
   | HexPayload;
 
+export type SqlDumpMutation =
+  | { op: 'updateCell'; tableName: string; rowIndex: number; colIndex: number; value: string | null }
+  | { op: 'insertRow'; tableName: string; values: Record<string, string | null> }
+  | { op: 'deleteRow'; tableName: string; rowIndex: number }
+  | { op: 'updateTableDdl'; tableName: string; ddl: string }
+  | { op: 'addColumn'; tableName: string; column: SqliteColumnDefDto }
+  | { op: 'createTable'; tableName: string; columns: SqliteColumnDefDto[] }
+  | { op: 'replaceSource'; content: string };
+
 export type SpreadsheetMutation =
   | { op: 'setCell'; sheetIndex: number; row: number; col: number; value: string; formula?: string }
   | { op: 'setRange'; sheetIndex: number; cells: Array<{ row: number; col: number; value: string }> }
@@ -722,6 +751,7 @@ export type HostToWebviewMessage =
   | { type: 'sqliteMutationResult'; op: string; rowsModified: number; totalChangesDelta: number; hasTriggers: boolean; warning?: string; error?: string }
   | { type: 'sqliteIntegrityResult'; data?: SqliteIntegrityData; error?: string }
   | { type: 'sqliteTriggerInvalidated'; message: string }
+  | { type: 'sqlDumpUpdated'; payload: SqlDumpPayload; error?: string }
   | { type: 'dispose' };
 
 export type WebviewToHostMessage =
@@ -783,4 +813,5 @@ export type WebviewToHostMessage =
   | { type: 'sqliteAlterStructure'; alter: SqliteAlterOp }
   | { type: 'sqliteIntegrityCheck' }
   | { type: 'sqliteCopyMarkdown'; tableName: string; columns: string[]; rows: unknown[][] }
+  | { type: 'mutateSqlDump'; mutation: SqlDumpMutation }
   | { type: 'requestLibreOfficeRender' };

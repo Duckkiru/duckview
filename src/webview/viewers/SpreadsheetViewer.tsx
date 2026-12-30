@@ -25,6 +25,8 @@ import {
   findHighlightRanges,
   parseLooseNumber,
 } from '../../core/spreadsheetSearch';
+import { DialogModal, useDialogModal } from '../components/DialogModal';
+import { Icon } from '../components/Icons';
 import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
@@ -117,6 +119,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
   const [showReplace, setShowReplace] = useState(false);
   const [findText, setFindText] = useState('');
   const [replaceText, setReplaceText] = useState('');
+  const { dialog, setDialog, closeDialog } = useDialogModal();
 
   const ribbonRef = useRef<HTMLDivElement | null>(null);
   const tableWrapRef = useRef<HTMLDivElement | null>(null);
@@ -910,7 +913,10 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
                       });
                     }}
                   >
-                    <span>📋 {t('sheet.filterCopyBtn')}</span>
+                    <span className="ufv-inline-icon">
+                      <Icon name="copy" />
+                      <span>{t('sheet.filterCopyBtn')}</span>
+                    </span>
                   </button>
                 )}
                 <div className="ufv-dropdown-sep" />
@@ -1051,7 +1057,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
               title={t('sheet.filterClearTitle')}
               onClick={clearFilter}
             >
-              ✕
+              <Icon name="close" />
             </button>
           )}
 
@@ -1182,7 +1188,10 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
       {isFiltering && (
         <div className={`ufv-sheet-bar ${filterError ? 'ufv-banner-err' : ''}`}>
           {filterError ? (
-            <span className="ufv-field-error">⚠ {filterError}</span>
+            <span className="ufv-field-error ufv-inline-icon">
+              <Icon name="alert" />
+              <span>{filterError}</span>
+            </span>
           ) : (
             <span className="ufv-badge ufv-btn-active">
               {t('sheet.matchedRows', { filtered: filteredRows ?? rows.length, total: totalRows })}
@@ -1208,11 +1217,13 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
                 })
               }
             >
-              📋 {t('sheet.filterCopyBtn')}
+              <Icon name="copy" />
+              <span>{t('sheet.filterCopyBtn')}</span>
             </button>
           )}
           <button type="button" className="ufv-btn ufv-btn-ghost" onClick={clearFilter}>
-            ✕ {t('sheet.filterResetBtn')}
+            <Icon name="close" />
+            <span>{t('sheet.filterResetBtn')}</span>
           </button>
         </div>
       )}
@@ -1649,10 +1660,18 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
               type="button"
               className="ufv-btn ufv-btn-ghost"
               title={t('sheet.addSheetTitle')}
-              onClick={() => {
-                const name = window.prompt(t('sheet.addSheetPrompt'), `Sheet ${sheets.length + 1}`);
-                if (name) mutate({ op: 'addSheet', name });
-              }}
+              onClick={() =>
+                setDialog({
+                  kind: 'prompt',
+                  title: t('sheet.addSheetPrompt'),
+                  defaultValue: `Sheet ${sheets.length + 1}`,
+                  confirmLabel: '+',
+                  cancelLabel: t('common.cancel'),
+                  onConfirm: (name) => {
+                    if (name) mutate({ op: 'addSheet', name });
+                  },
+                })
+              }
             >
               +
             </button>
@@ -1670,8 +1689,16 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
               }}
               onDoubleClick={() => {
                 if (!canEdit) return;
-                const name = window.prompt(t('sheet.renameSheetPrompt'), s.name);
-                if (name) mutate({ op: 'renameSheet', sheetIndex: idx, name });
+                setDialog({
+                  kind: 'prompt',
+                  title: t('sheet.renameSheetPrompt'),
+                  defaultValue: s.name,
+                  confirmLabel: t('common.rename'),
+                  cancelLabel: t('common.cancel'),
+                  onConfirm: (name) => {
+                    if (name && name !== s.name) mutate({ op: 'renameSheet', sheetIndex: idx, name });
+                  },
+                });
               }}
               title={canEdit ? t('sheet.renameSheetTitle') : s.name}
             >
@@ -1684,11 +1711,17 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
               type="button"
               className="ufv-btn ufv-btn-ghost ufv-btn-danger"
               title={t('sheet.deleteSheetTitle')}
-              onClick={() => {
-                if (window.confirm(t('sheet.deleteSheetConfirm', { name: sheetSummary?.name ?? '' }))) {
-                  mutate({ op: 'deleteSheet', sheetIndex: activeSheet });
-                }
-              }}
+              onClick={() =>
+                setDialog({
+                  kind: 'confirm',
+                  title: t('common.delete'),
+                  message: t('sheet.deleteSheetConfirm', { name: sheetSummary?.name ?? '' }),
+                  confirmLabel: t('common.delete'),
+                  cancelLabel: t('common.cancel'),
+                  danger: true,
+                  onConfirm: () => mutate({ op: 'deleteSheet', sheetIndex: activeSheet }),
+                })
+              }
             >
               ×
             </button>
@@ -1743,6 +1776,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           </button>
         </div>
       </footer>
+      <DialogModal state={dialog} onClose={closeDialog} />
     </div>
   );
 }

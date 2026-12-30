@@ -6,6 +6,7 @@ import DOMPurify from 'dompurify';
 import type { EmailPayload } from '../../core/protocol';
 import { compileSafeRegex, compileSmartMatcher, findTextHighlightRanges } from '../../core/textSearch';
 import { HighlightText, applyDomHighlights } from '../components/HighlightText';
+import { Icon } from '../components/Icons';
 import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
@@ -159,22 +160,24 @@ export default function EmailViewer({ payload }: Props) {
                 {att.filename} ({Math.max(1, Math.round(att.size / 1024))} KB)
               </span>
               <button
+                type="button"
                 className="ufv-btn ufv-btn-ghost"
                 title={t('email.previewAttTitle')}
                 onClick={() =>
                   getVsCodeApi().postMessage({ type: 'requestEmailAttachment', index: idx, mode: 'preview' })
                 }
               >
-                👁
+                <Icon name="eye" />
               </button>
               <button
+                type="button"
                 className="ufv-btn ufv-btn-ghost"
                 title={t('email.saveAttTitle')}
                 onClick={() =>
                   getVsCodeApi().postMessage({ type: 'requestEmailAttachment', index: idx, mode: 'save' })
                 }
               >
-                ⬇
+                <Icon name="download" />
               </button>
             </span>
           ))}
@@ -186,8 +189,8 @@ export default function EmailViewer({ payload }: Props) {
           <div className="ufv-modal" onClick={(e) => e.stopPropagation()}>
             <div className="ufv-db-section-head">
               <strong>{t('email.attModalTitle', { name: attPreview.filename })}</strong>
-              <button className="ufv-btn ufv-btn-ghost" onClick={() => setAttPreview(null)}>
-                ✕
+              <button type="button" className="ufv-btn ufv-btn-ghost" onClick={() => setAttPreview(null)}>
+                <Icon name="close" />
               </button>
             </div>
             {attPreview.contentType === 'image' ? (

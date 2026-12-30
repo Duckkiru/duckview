@@ -4,7 +4,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ArchiveEntryInfo, ArchivePayload } from '../../core/protocol';
 import { compileSmartMatcher, searchLinesInText } from '../../core/textSearch';
+import { DialogModal, useDialogModal } from '../components/DialogModal';
 import { HighlightText } from '../components/HighlightText';
+import { Icon } from '../components/Icons';
 import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
@@ -16,6 +18,7 @@ interface Props {
 
 export default function ArchiveViewer({ payload, canEdit }: Props) {
   const { t } = useI18n();
+  const { dialog, setDialog, closeDialog } = useDialogModal();
   const [entriesList, setEntriesList] = useState<ArchiveEntryInfo[]>(payload.entries);
   const [filter, setFilter] = useState('');
   const [filterExact, setFilterExact] = useState(false);
@@ -136,8 +139,8 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
               disabled={entry.isDirectory}
               onClick={() => openEntry(entry.path)}
             >
-              <span>
-                {entry.isEncrypted ? '🔒 ' : ''}
+              <span className="ufv-inline-icon">
+                {entry.isEncrypted && <Icon name="lock" />}
                 <HighlightText text={entry.path} query={filter} matchExact={filterExact} useRegex={filterRegex} />
               </span>
               <span className="ufv-badge">
@@ -177,31 +180,47 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
               <>
                 <button
                   className="ufv-btn ufv-btn-ghost"
-                  onClick={() => {
-                    const next = window.prompt(t('archive.renamePrompt'), selectedPath);
-                    if (next && next !== selectedPath) {
-                      getVsCodeApi().postMessage({
-                        type: 'archiveMutate',
-                        op: 'rename',
-                        entryPath: selectedPath,
-                        newPath: next,
-                      });
-                    }
-                  }}
+                  onClick={() =>
+                    setDialog({
+                      kind: 'prompt',
+                      title: t('archive.renamePrompt'),
+                      defaultValue: selectedPath,
+                      confirmLabel: t('common.rename'),
+                      cancelLabel: t('common.cancel'),
+                      onConfirm: (next) => {
+                        if (next && next !== selectedPath) {
+                          getVsCodeApi().postMessage({
+                            type: 'archiveMutate',
+                            op: 'rename',
+                            entryPath: selectedPath,
+                            newPath: next,
+                          });
+                        }
+                      },
+                    })
+                  }
                 >
                   {t('common.rename')}
                 </button>
                 <button
                   className="ufv-btn ufv-btn-ghost ufv-btn-danger"
-                  onClick={() => {
-                    if (window.confirm(t('archive.deleteConfirm', { path: selectedPath }))) {
-                      getVsCodeApi().postMessage({
-                        type: 'archiveMutate',
-                        op: 'delete',
-                        entryPath: selectedPath,
-                      });
-                    }
-                  }}
+                  onClick={() =>
+                    setDialog({
+                      kind: 'confirm',
+                      title: t('common.delete'),
+                      message: t('archive.deleteConfirm', { path: selectedPath }),
+                      confirmLabel: t('common.delete'),
+                      cancelLabel: t('common.cancel'),
+                      danger: true,
+                      onConfirm: () => {
+                        getVsCodeApi().postMessage({
+                          type: 'archiveMutate',
+                          op: 'delete',
+                          entryPath: selectedPath,
+                        });
+                      },
+                    })
+                  }
                 >
                   {t('common.delete')}
                 </button>
@@ -288,6 +307,7 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
           )
         )}
       </div>
+      <DialogModal state={dialog} onClose={closeDialog} />
     </div>
   );
 }

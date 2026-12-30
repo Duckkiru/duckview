@@ -2,6 +2,7 @@
 // All Rights Reserved.
 
 import { useEffect, useRef, type ReactNode } from 'react';
+import { Icon } from './Icons';
 import { useI18n } from '../i18n';
 
 interface SearchBarProps {
@@ -96,7 +97,7 @@ export function SearchBar({
             title={t('sheet.filterClearTitle')}
             onClick={() => onQueryChange('')}
           >
-            ✕
+            <Icon name="close" />
           </button>
         )}
         {onToggleExact && (
@@ -121,7 +122,12 @@ export function SearchBar({
         )}
       </div>
 
-      {hasQuery && error && <span className="ufv-field-error">⚠ {error}</span>}
+      {hasQuery && error && (
+        <span className="ufv-field-error ufv-inline-icon">
+          <Icon name="alert" />
+          <span>{error}</span>
+        </span>
+      )}
 
       {hasQuery && !error && matchCount !== undefined && (
         <span className="ufv-badge">

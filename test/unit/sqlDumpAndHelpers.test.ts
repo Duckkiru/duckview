@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { parseSqlDump } from '../../src/adapters/sqlDumpParser';
+import { applySqlDumpMutation } from '../../src/core/sqlDumpMutations';
 import {
   buildRowWhereClause,
   buildSafeDbTableMarkdown,
@@ -397,5 +398,105 @@ ${tuples};
     expect(payload.tables[0].sampleTruncated).toBe(true);
     expect(payload.dialect).toBe('postgresql');
     expect(payload.serverVersion).toBe('PostgreSQL 16.1');
+  });
+
+  it('supports in-place SQL dump mutations (updateCell, insertRow, deleteRow, updateTableDdl, addColumn, createTable)', () => {
+    const baseSql = `-- phpMyAdmin SQL Dump
+CREATE TABLE \`provinces\` (
+  \`id\` INT NOT NULL PRIMARY KEY,
+  \`name\` VARCHAR(100) NOT NULL,
+  \`note\` TEXT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO \`provinces\` (\`id\`, \`name\`, \`note\`) VALUES
+(1, 'Đồng Nai', NULL),
+(2, 'Hà Nội', 'Thủ đô');
+`;
+
+    // 1. Update cell (string with quote + numeric + NULL)
+    let parsed = parseSqlDump(baseSql, 'test.sql');
+    expect(parsed.rawSourceEditable).toBe(true);
+    let res = applySqlDumpMutation(baseSql, parsed, {
+      op: 'updateCell',
+      tableName: 'provinces',
+      rowIndex: 0,
+      colIndex: 1,
+      value: "TP Đồng Nai 'Mới'",
+    });
+    expect(res.error).toBeUndefined();
+    let sql = res.nextSql;
+    parsed = parseSqlDump(sql, 'test.sql');
+    expect(parsed.tables[0].sampleRows[0][1]).toBe("TP Đồng Nai 'Mới'");
+
+    // 2. Insert a new row
+    res = applySqlDumpMutation(sql, parsed, {
+      op: 'insertRow',
+      tableName: 'provinces',
+      values: { id: '3', name: 'Đà Nẵng', note: null },
+    });
+    expect(res.error).toBeUndefined();
+    sql = res.nextSql;
+    parsed = parseSqlDump(sql, 'test.sql');
+    expect(parsed.tables[0].sampleRows).toHaveLength(3);
+    expect(parsed.tables[0].sampleRows[2]).toEqual([3, 'Đà Nẵng', null]);
+
+    // 3. Delete first tuple of a multi-row INSERT
+    res = applySqlDumpMutation(sql, parsed, {
+      op: 'deleteRow',
+      tableName: 'provinces',
+      rowIndex: 0,
+    });
+    expect(res.error).toBeUndefined();
+    sql = res.nextSql;
+    parsed = parseSqlDump(sql, 'test.sql');
+    expect(parsed.tables[0].sampleRows).toHaveLength(2);
+    expect(parsed.tables[0].sampleRows[0]).toEqual([2, 'Hà Nội', 'Thủ đô']);
+
+    // 4. Delete single-row INSERT statement cleanly
+    res = applySqlDumpMutation(sql, parsed, {
+      op: 'deleteRow',
+      tableName: 'provinces',
+      rowIndex: 1,
+    });
+    expect(res.error).toBeUndefined();
+    sql = res.nextSql;
+    parsed = parseSqlDump(sql, 'test.sql');
+    expect(parsed.tables[0].sampleRows).toHaveLength(1);
+
+    // 5. Add Column via ALTER TABLE ADD COLUMN
+    res = applySqlDumpMutation(sql, parsed, {
+      op: 'addColumn',
+      tableName: 'provinces',
+      column: { name: 'region', type: 'VARCHAR(50)', notNull: true, defaultValue: 'South' },
+    });
+    expect(res.error).toBeUndefined();
+    sql = res.nextSql;
+    parsed = parseSqlDump(sql, 'test.sql');
+    expect(parsed.tables[0].columns.map((c) => c.name)).toContain('region');
+
+    // 6. Update Table DDL directly
+    res = applySqlDumpMutation(sql, parsed, {
+      op: 'updateTableDdl',
+      tableName: 'provinces',
+      ddl: 'CREATE TABLE `provinces` (\n  `id` INT NOT NULL PRIMARY KEY,\n  `name` VARCHAR(200) NOT NULL,\n  `note` TEXT\n) ENGINE=InnoDB',
+    });
+    expect(res.error).toBeUndefined();
+    sql = res.nextSql;
+    parsed = parseSqlDump(sql, 'test.sql');
+    expect(parsed.tables[0].columns.find((c) => c.name === 'name')?.type).toBe('VARCHAR(200)');
+
+    // 7. Create a new table
+    res = applySqlDumpMutation(sql, parsed, {
+      op: 'createTable',
+      tableName: 'districts',
+      columns: [
+        { name: 'id', type: 'INT', primaryKey: true, notNull: true },
+        { name: 'title', type: 'VARCHAR(120)', notNull: true },
+      ],
+    });
+    expect(res.error).toBeUndefined();
+    sql = res.nextSql;
+    parsed = parseSqlDump(sql, 'test.sql');
+    expect(parsed.tables.map((t) => t.name)).toEqual(['provinces', 'districts']);
   });
 });

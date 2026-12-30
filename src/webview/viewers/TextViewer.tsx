@@ -33,6 +33,10 @@ export default function TextViewer({ payload, canEdit }: Props) {
     setActiveIdx(0);
   }, [payload]);
 
+  useEffect(() => {
+    setEditMode(Boolean(canEdit && !payload.truncated));
+  }, [canEdit, payload.truncated]);
+
   const search = useMemo(
     () => searchLinesInText(draft, query, { matchExact, useRegex }),
     [draft, query, matchExact, useRegex],

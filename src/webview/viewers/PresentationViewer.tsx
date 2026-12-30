@@ -32,6 +32,10 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
     setHitCursor(0);
   }, [payload]);
 
+  useEffect(() => {
+    setEditMode(canEdit);
+  }, [canEdit]);
+
   const { matchedSlideIndices, searchError } = useMemo(() => {
     const trimmed = searchQuery.trim();
     if (!trimmed) return { matchedSlideIndices: [] as number[], searchError: undefined as string | undefined };

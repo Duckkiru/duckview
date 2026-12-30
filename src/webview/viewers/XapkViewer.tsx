@@ -156,14 +156,14 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
           <div className="ufv-card-grid">
           <div className="ufv-info-card">
             <div className="ufv-card-head">
-              <div className="ufv-sheet-bar">
+              <div className="ufv-card-title-row">
                 {safeIcon && (
                   <img
-                    className="ufv-svg-img"
+                    className="ufv-app-icon"
                     src={safeIcon}
                     alt={payload.appName ?? payload.packageName ?? 'App icon'}
-                    width={48}
-                    height={48}
+                    width={40}
+                    height={40}
                   />
                 )}
                 <div>
@@ -245,7 +245,7 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
               <p className="ufv-meta-muted">{t('xapk.noPermissions')}</p>
             ) : (
               <div>
-                <div className="ufv-sheet-bar">
+                <div className="ufv-chip-cloud">
                   {visiblePermissions.map((perm) => (
                     <span key={perm} className="ufv-badge">
                       {perm}
@@ -307,23 +307,14 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
             )}
           </div>
 
-          {(payload.warnings.length > 0 ||
-            payload.hasEncryptedEntries ||
+          {(payload.hasEncryptedEntries ||
             payload.hasBinaryAndroidManifest ||
             payload.hasDexFiles) && (
             <div className="ufv-info-card">
               <div className="ufv-card-head">
                 <strong>{t('xapk.notesHeading')}</strong>
               </div>
-              {payload.warnings.map((w, i) => (
-                <div key={i} className="ufv-kv">
-                  <span className="ufv-badge ufv-badge-warn">{t('xapk.noteTag')}</span>
-                  <span>{w}</span>
-                </div>
-              ))}
-              {payload.warnings.length === 0 && (
-                <p className="ufv-meta-muted">{t('xapk.safeInspectNote')}</p>
-              )}
+              <p className="ufv-meta-muted">{t('xapk.safeInspectNote')}</p>
             </div>
           )}
           </div>

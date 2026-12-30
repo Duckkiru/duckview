@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PdfPayload } from '../../core/protocol';
 import { compileSafeRegex, findTextHighlightRanges } from '../../core/textSearch';
+import { DialogModal, useDialogModal } from '../components/DialogModal';
 import { HighlightText } from '../components/HighlightText';
 import { SearchBar } from '../components/SearchBar';
 import { useI18n } from '../i18n';
@@ -16,6 +17,7 @@ interface Props {
 
 export default function PdfViewer({ payload, canEdit }: Props) {
   const { t } = useI18n();
+  const { dialog, setDialog, closeDialog } = useDialogModal();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocRef = useRef<{
     destroy: () => Promise<void>;
@@ -319,10 +321,18 @@ export default function PdfViewer({ payload, canEdit }: Props) {
             </button>
             <button
               className="ufv-btn"
-              onClick={() => {
-                const text = window.prompt(t('pdf.notePrompt'));
-                if (text) sendPdfEdit('annotate', { text });
-              }}
+              onClick={() =>
+                setDialog({
+                  kind: 'prompt',
+                  title: t('pdf.notePrompt'),
+                  defaultValue: '',
+                  confirmLabel: t('pdf.noteBtn'),
+                  cancelLabel: t('common.cancel'),
+                  onConfirm: (text) => {
+                    if (text) sendPdfEdit('annotate', { text });
+                  },
+                })
+              }
             >
               {t('pdf.noteBtn')}
             </button>
@@ -332,9 +342,17 @@ export default function PdfViewer({ payload, canEdit }: Props) {
             <button
               className="ufv-btn ufv-btn-danger"
               disabled={numPages <= 1}
-              onClick={() => {
-                if (window.confirm(t('pdf.deleteConfirm', { page: pageNum }))) sendPdfEdit('delete');
-              }}
+              onClick={() =>
+                setDialog({
+                  kind: 'confirm',
+                  title: t('pdf.deleteBtn'),
+                  message: t('pdf.deleteConfirm', { page: pageNum }),
+                  confirmLabel: t('common.delete'),
+                  cancelLabel: t('common.cancel'),
+                  danger: true,
+                  onConfirm: () => sendPdfEdit('delete'),
+                })
+              }
             >
               {t('pdf.deleteBtn')}
             </button>
@@ -404,6 +422,7 @@ export default function PdfViewer({ payload, canEdit }: Props) {
       <div className="ufv-pdf-canvas-wrap">
         <canvas ref={canvasRef} className="ufv-pdf-canvas" />
       </div>
+      <DialogModal state={dialog} onClose={closeDialog} />
     </div>
   );
 }

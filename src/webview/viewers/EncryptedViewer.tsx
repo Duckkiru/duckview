@@ -22,7 +22,7 @@ export default function EncryptedViewer({ payload, onOpenHex }: Props) {
     <div className="ufv-doc-container">
       <div className="ufv-enc-wrap">
         <div className="ufv-info-card">
-          <div className="ufv-sheet-bar ufv-enc-head">
+          <div className="ufv-card-title-row">
             <span className="ufv-ext-pill ufv-ext-encrypted">{payload.formatLabel}</span>
             <span className={`ufv-badge ${payload.locked ? 'ufv-badge-warn' : ''}`}>
               {payload.locked ? t('enc.lockedBadge') : t('enc.unlockedBadge')}
@@ -64,16 +64,6 @@ export default function EncryptedViewer({ payload, onOpenHex }: Props) {
             <div className="ufv-enc-section">
               <div className="ufv-meta-muted ufv-enc-label">{t('enc.headerPreviewLabel')}</div>
               <pre className="ufv-code-pre ufv-enc-pre">{payload.headerPreview}</pre>
-            </div>
-          )}
-
-          {payload.warnings.length > 0 && (
-            <div className="ufv-enc-warnings">
-              {payload.warnings.map((warning, idx) => (
-                <div key={idx} className="ufv-badge ufv-badge-warn ufv-wrap-badge">
-                  {warning}
-                </div>
-              ))}
             </div>
           )}
 

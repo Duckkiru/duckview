@@ -340,6 +340,10 @@ body,
 }
 
 .ufv-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ufv-fg-secondary);
@@ -524,6 +528,7 @@ body,
 /* Slim crisp notice strip */
 .ufv-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-height: 32px;
@@ -534,6 +539,7 @@ body,
   font-size: 11.5px;
   font-weight: 500;
   flex-shrink: 0;
+  overflow-wrap: anywhere;
 }
 
 .ufv-db-scroll .ufv-banner,
@@ -547,7 +553,36 @@ body,
   border-color: rgba(96, 165, 250, 0.45);
 }
 
+/* Minimalist monochrome SVG icons (currentColor) */
+.ufv-icon {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.ufv-icon-fill {
+  fill: currentColor;
+  stroke: none;
+}
+
+.ufv-inline-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .ufv-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 6px 14px;
   background: var(--ufv-toast-bg);
   color: var(--ufv-toast-fg);
@@ -1365,6 +1400,26 @@ body,
   padding: 0;
 }
 
+.ufv-cell-input,
+.ufv-inline-edit-wrap .ufv-cell-editor {
+  width: auto;
+  min-width: 120px;
+  height: 24px;
+  padding: 0 7px;
+  background: var(--ufv-input-bg);
+  color: var(--ufv-fg);
+  border: 1px solid var(--ufv-accent);
+  border-radius: var(--ufv-radius-sm);
+  outline: none;
+  font-family: var(--ufv-font);
+  font-size: 12px;
+}
+
+.ufv-table td:has(.ufv-inline-edit-wrap) {
+  max-width: none;
+  overflow: visible;
+}
+
 /* Bottom Excel-style pill sheet tabs & status bar */
 .ufv-sheet-footer {
   display: flex;
@@ -1531,6 +1586,12 @@ body,
 
 .ufv-slide-card {
   max-width: 920px;
+  width: 100%;
+  min-height: 280px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
   padding: clamp(18px, 4vw, 36px) clamp(18px, 4.5vw, 44px);
   background: var(--ufv-surface-elevated);
   border: 1px solid var(--ufv-border);
@@ -1555,6 +1616,8 @@ body,
 
 .ufv-notes-box {
   max-width: 920px;
+  width: 100%;
+  flex-shrink: 0;
   padding: 12px 16px;
   border: 1px solid var(--ufv-border);
   border-left: 4px solid var(--ufv-accent);
@@ -1744,10 +1807,22 @@ body,
 .ufv-kv {
   display: flex;
   justify-content: space-between;
+  gap: 12px;
   padding: 5px 0;
   border-bottom: 1px solid var(--ufv-grid-line);
   font-family: var(--ufv-mono);
   font-size: 11.5px;
+}
+
+.ufv-kv > span:first-child {
+  flex-shrink: 0;
+  color: var(--ufv-muted);
+}
+
+.ufv-kv > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 
 .ufv-modal-backdrop {
@@ -1757,7 +1832,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 20;
+  z-index: 120;
 }
 
 .ufv-modal {
@@ -1807,7 +1882,7 @@ body,
 .ufv-present-overlay {
   position: fixed;
   inset: 0;
-  z-index: 30;
+  z-index: 130;
   background: var(--ufv-present-bg);
   color: var(--ufv-present-fg);
   display: flex;
@@ -1842,11 +1917,21 @@ body,
 }
 
 .ufv-sql-main {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   padding: 10px 14px;
   gap: 8px;
+}
+
+.ufv-sql-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 /* Additional format pills */
@@ -1869,15 +1954,6 @@ body,
 :root[data-ufv-theme="auto"] body.vscode-light .ufv-ext-email { color: #0369a1; }
 :root[data-ufv-theme="light"] .ufv-ext-cert,
 :root[data-ufv-theme="auto"] body.vscode-light .ufv-ext-cert { color: #047857; }
-
-/* 16:9 widescreen slide card polish */
-.ufv-slide-card {
-  aspect-ratio: 16 / 9;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  overflow: auto;
-}
 
 /* Split inspector layout (Media / Font) */
 .ufv-split-right {
@@ -1960,6 +2036,10 @@ body,
   overflow: auto;
 }
 
+.ufv-doc-container > * {
+  flex-shrink: 0;
+}
+
 .ufv-card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
@@ -1968,11 +2048,37 @@ body,
 }
 
 .ufv-info-card {
-  padding: 16px 18px;
+  padding: 14px 16px;
   border: 1px solid var(--ufv-border);
   border-radius: var(--ufv-radius-lg);
   background: var(--ufv-surface-elevated);
   box-shadow: var(--ufv-shadow-sm);
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+
+.ufv-card-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ufv-chip-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.ufv-app-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--ufv-radius-md);
+  object-fit: contain;
+  flex-shrink: 0;
 }
 
 .ufv-email-header {
@@ -2107,7 +2213,8 @@ body,
 /* Compact SQL box */
 .ufv-sql-editor {
   width: 100%;
-  min-height: 74px;
+  min-height: 78px;
+  flex-shrink: 0;
   background: var(--ufv-input-bg);
   color: var(--ufv-fg);
   border: 1px solid var(--ufv-control-border);
@@ -2346,6 +2453,9 @@ body,
   align-items: center;
   gap: 6px;
   font-weight: 600;
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .ufv-db-object-list {
@@ -2443,35 +2553,45 @@ body,
 
 .ufv-db-tabs {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: stretch;
+  gap: 2px;
   height: 38px;
   padding: 0 12px;
   background: var(--ufv-surface);
   border-bottom: 1px solid var(--ufv-border);
   flex-shrink: 0;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.ufv-db-tabs::-webkit-scrollbar {
+  height: 0;
 }
 
 .ufv-db-tab {
-  height: 26px;
-  padding: 0 12px;
-  border: 1px solid var(--ufv-ghost-border);
-  border-radius: var(--ufv-radius-pill);
-  background: var(--ufv-ghost-bg);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 10px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
   color: var(--ufv-fg-secondary);
   cursor: pointer;
   font-family: var(--ufv-font);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  flex-shrink: 0;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 }
 
 .ufv-db-tab:hover:not(:disabled) {
   color: var(--ufv-fg);
-  background: var(--ufv-control-hover);
-  border-color: var(--ufv-control-border);
+  background: var(--ufv-hover);
 }
 
 .ufv-db-tab:disabled {
@@ -2480,20 +2600,31 @@ body,
 }
 
 .ufv-db-tab-active {
-  background: var(--ufv-active-tint);
-  border-color: var(--ufv-accent);
   color: var(--ufv-fg);
   font-weight: 600;
-  box-shadow: var(--ufv-shadow-sm);
+  border-bottom-color: var(--ufv-accent);
+  background: transparent;
+}
+
+.ufv-db-tab-action {
+  align-self: center;
+  flex-shrink: 0;
 }
 
 .ufv-db-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 14px 16px 24px;
+  overflow-x: hidden;
+  padding: 14px 12px 24px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ufv-db-scroll > * {
+  flex-shrink: 0;
 }
 
 .ufv-db-browse {
@@ -2548,6 +2679,7 @@ body,
 
 .ufv-db-obj-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -2557,16 +2689,39 @@ body,
   font-size: 16px;
 }
 
-.ufv-db-mini-table {
+.ufv-table-scroll {
   width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
   border: 1px solid var(--ufv-border);
   border-radius: var(--ufv-radius-md);
-  overflow-x: auto;
+}
+
+.ufv-db-mini-table {
+  width: max-content;
+  min-width: 100%;
+  border: none;
+}
+
+.ufv-db-mini-table th {
+  position: static;
+  text-align: left;
+}
+
+.ufv-db-mini-table tr:last-child td {
+  border-bottom: none;
+}
+
+.ufv-db-mini-table th:last-child,
+.ufv-db-mini-table td:last-child {
+  border-right: none;
 }
 
 .ufv-db-badges {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 4px;
 }
 
@@ -2724,9 +2879,7 @@ body,
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  background-color: var(--ufv-bg);
-  background-image: radial-gradient(var(--ufv-grid-line) 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-color: var(--ufv-input-bg);
 }
 
 .ufv-erd-svg {
@@ -2735,19 +2888,44 @@ body,
   display: block;
   cursor: grab;
   user-select: none;
+  touch-action: none;
 }
 
-.ufv-erd-svg:active {
+.ufv-erd-svg:active,
+.ufv-erd-dragging {
   cursor: grabbing;
 }
 
-.ufv-erd-bg-hit {
-  fill: transparent;
+.ufv-erd-boundary {
+  fill: var(--ufv-bg);
+  stroke: var(--ufv-accent);
+  stroke-width: 1.75;
+  stroke-dasharray: 8 5;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.32));
+}
+
+.ufv-erd-grid-dot {
+  fill: var(--ufv-control-border);
+}
+
+.ufv-erd-bound-label {
+  fill: var(--ufv-accent);
+  font-family: var(--ufv-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  user-select: none;
+}
+
+.ufv-mini-board {
+  fill: var(--ufv-bg);
+  stroke: var(--ufv-accent);
+  stroke-width: 0.9;
+  stroke-dasharray: 3 2;
 }
 
 .ufv-erd-node {
   cursor: move;
-  transition: opacity 0.14s ease;
 }
 
 .ufv-erd-node-dim {

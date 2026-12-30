@@ -77,6 +77,7 @@ describe('All 18 formats stability, CSP alignment & activationEvents', () => {
   it('enforces zero inline style={{ attributes in all strict-CSP viewers', () => {
     const strictFiles = [
       'src/webview/App.tsx',
+      'src/webview/components/Icons.tsx',
       'src/webview/components/SearchBar.tsx',
       'src/webview/components/HighlightText.tsx',
       'src/webview/viewers/SpreadsheetViewer.tsx',

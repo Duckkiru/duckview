@@ -11,6 +11,7 @@ import type {
   ViewerKind,
   ViewerPayload,
 } from '../core/protocol';
+import { Icon } from './components/Icons';
 import { I18nContext, createI18nValue, type I18nKey } from './i18n';
 import { getVsCodeApi, onHostMessage } from './vscodeApi';
 
@@ -118,6 +119,7 @@ const EDITABLE_KINDS = new Set<ViewerKind>([
   'svg',
   'archive',
   'sqlite',
+  'sqlDump',
   'text',
   'hex',
 ]);
@@ -150,6 +152,7 @@ export default function App() {
   const [editNotice, setEditNotice] = useState<string | null>(null);
   const [showTopMenu, setShowTopMenu] = useState(false);
   const topMenuRef = useRef<HTMLDivElement | null>(null);
+  const editStateRef = useRef({ canEdit: false, dirty: false, isEditableViewer: false });
   const [theme, setTheme] = useState<UiThemeMode>(() => {
     const attr = document.documentElement.dataset.ufvTheme;
     return attr === 'light' || attr === 'dark' ? attr : 'auto';
@@ -257,6 +260,9 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
+        const st = editStateRef.current;
+        if (!st.isEditableViewer) return;
+        if (!e.shiftKey && !st.canEdit && !st.dirty) return;
         getVsCodeApi().postMessage({ type: 'requestSave', saveAs: e.shiftKey });
       }
     };
@@ -296,6 +302,7 @@ export default function App() {
   const isEditableViewer = Boolean(metadata && EDITABLE_KINDS.has(metadata.viewerKind));
   const editLocked = !metadata?.isWorkspaceTrusted || Boolean(metadata?.editLockReason);
   const canEdit = Boolean(isEditableViewer && !editLocked && editMode === 'edit');
+  editStateRef.current = { canEdit, dirty, isEditableViewer };
 
   const switchView = (nextView: ViewerKind) => {
     getVsCodeApi().postMessage({ type: 'requestReload', switchView: nextView });
@@ -392,7 +399,8 @@ export default function App() {
                   onClick={() => requestModeChange('view')}
                   title={t('app.viewModeTitle')}
                 >
-                  {t('app.viewModeBtn')}
+                  <Icon name="eye" />
+                  <span>{t('app.viewModeBtn')}</span>
                 </button>
                 <button
                   type="button"
@@ -401,7 +409,8 @@ export default function App() {
                   disabled={editLocked}
                   title={editLockTitle}
                 >
-                  {t('app.editModeBtn')}
+                  <Icon name="edit" />
+                  <span>{t('app.editModeBtn')}</span>
                 </button>
               </div>
             )}
@@ -443,7 +452,7 @@ export default function App() {
                 aria-expanded={showTopMenu}
                 onClick={() => setShowTopMenu((v) => !v)}
               >
-                ⋯
+                <Icon name="more" />
               </button>
 
               {showTopMenu && (
@@ -457,7 +466,7 @@ export default function App() {
                         onClick={() => changeTheme('auto')}
                         title={t('app.themeAutoTitle')}
                       >
-                        ◐
+                        <Icon name="contrast" />
                       </button>
                       <button
                         type="button"
@@ -465,7 +474,7 @@ export default function App() {
                         onClick={() => changeTheme('light')}
                         title={t('app.themeLightTitle')}
                       >
-                        ☀
+                        <Icon name="sun" />
                       </button>
                       <button
                         type="button"
@@ -473,7 +482,7 @@ export default function App() {
                         onClick={() => changeTheme('dark')}
                         title={t('app.themeDarkTitle')}
                       >
-                        ☾
+                        <Icon name="moon" />
                       </button>
                     </div>
                   </div>
@@ -567,21 +576,33 @@ export default function App() {
         </header>
       )}
 
-      {toast && <div className="ufv-toast">✓ {toast}</div>}
+      {toast && (
+        <div className="ufv-toast">
+          <Icon name="check" />
+          <span>{toast}</span>
+        </div>
+      )}
 
       {editNotice && (
         <div className="ufv-banner">
-          <span>🔒 {editNotice}</span>
-          <button className="ufv-btn ufv-btn-ghost" onClick={() => setEditNotice(null)}>
-            ✕
+          <span className="ufv-inline-icon">
+            <Icon name="lock" />
+            <span>{editNotice}</span>
+          </span>
+          <button type="button" className="ufv-btn ufv-btn-ghost" onClick={() => setEditNotice(null)}>
+            <Icon name="close" />
           </button>
         </div>
       )}
 
       {siblingAlert && (
         <div className="ufv-banner ufv-banner-info">
-          <span>🔄 {siblingAlert}</span>
+          <span className="ufv-inline-icon">
+            <Icon name="refresh" />
+            <span>{siblingAlert}</span>
+          </span>
           <button
+            type="button"
             className="ufv-btn ufv-btn-primary"
             onClick={() => getVsCodeApi().postMessage({ type: 'requestReload' })}
           >
@@ -592,8 +613,12 @@ export default function App() {
 
       {fileChanged && (
         <div className="ufv-banner">
-          <span>{t('app.fileChangedDisk')}</span>
+          <span className="ufv-inline-icon">
+            <Icon name="info" />
+            <span>{t('app.fileChangedDisk')}</span>
+          </span>
           <button
+            type="button"
             className="ufv-btn ufv-btn-primary"
             onClick={() => getVsCodeApi().postMessage({ type: 'requestReload' })}
           >
@@ -604,13 +629,19 @@ export default function App() {
 
       {metadata?.editLockReason && metadata.isWorkspaceTrusted && (
         <div className="ufv-banner">
-          <span>🔒 {metadata.editLockReason}</span>
+          <span className="ufv-inline-icon">
+            <Icon name="lock" />
+            <span>{metadata.editLockReason}</span>
+          </span>
         </div>
       )}
 
       {warnings.length > 0 && (
         <div className="ufv-banner">
-          <span>⚠ {warnings.join(' · ')}</span>
+          <span className="ufv-inline-icon">
+            <Icon name="alert" />
+            <span>{warnings.join(' · ')}</span>
+          </span>
         </div>
       )}
 
@@ -682,7 +713,7 @@ export default function App() {
                 <SqliteViewer payload={payload} canEdit={canEdit} />
               )}
               {payload.kind === 'sqlDump' && (
-                <SqlDumpViewer payload={payload} onOpenText={() => switchView('text')} />
+                <SqlDumpViewer payload={payload} canEdit={canEdit} />
               )}
               {payload.kind === 'epub' && <EpubViewer payload={payload} />}
               {payload.kind === 'notebook' && <NotebookViewer payload={payload} />}

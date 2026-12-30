@@ -1,5 +1,9 @@
 # DuckView
 
+> [!NOTE]
+> **Trạng thái dự án — Đang trong giai đoạn xây dựng & thử nghiệm (Preview / Active Development):**
+> Extension hiện vẫn đang được tiếp tục phát triển, tối ưu giao diện và hoàn thiện tính năng. Một số chức năng (đặc biệt là chế độ chỉnh sửa trực tiếp) có thể thay đổi giữa các phiên bản hoặc còn lỗi nhỏ chưa lường trước. Hãy giữ bản sao lưu với các file quan trọng và báo lỗi / góp ý trực tiếp qua [GitHub Issues](https://github.com/Duckkiru/duckview/issues).
+
 Extension xem, sửa và quản lý nhiều định dạng file trực tiếp trong **Antigravity IDE**, **VS Code**, **Cursor** và **Windsurf** — chạy offline hoàn toàn, không cần cài Microsoft Office.
 
 ## Tác dụng chính
@@ -20,7 +24,7 @@ Extension xem, sửa và quản lý nhiều định dạng file trực tiếp tr
 | **Word / Văn bản** | `.docx`, `.docm`, `.doc`, `.odt`, `.rtf` | Parser `.docx` tự viết (heading, căn lề, bảng gộp ô, list, ảnh nhúng offline), soạn thảo (B/I/U, H1/H2, List, Bảng), tải lười *Layout gốc*, lưu `.docx`/`.rtf` |
 | **PowerPoint / Slide** | `.pptx`, `.pptm`, `.ppt`, `.odp` | Xem/sửa tiêu đề, nội dung, ghi chú diễn giả, ảnh, thêm/nhân bản/xóa/đổi thứ tự slide, **Present Mode**, lưu `.pptx` |
 | **PDF** | `.pdf` | Xem trang (hỗ trợ **nhập mật khẩu PDF** trong bộ nhớ), zoom, xoay, đổi thứ tự, xóa trang, thêm ghi chú, tách trang ra PDF mới |
-| **Cơ sở dữ liệu (Workbench)** | `.sqlite`, `.sqlite3`, `.db`, `.s3db`, `.sql` (MySQL/MariaDB, SQLite & PostgreSQL dump) | Xem kiểu phpMyAdmin: **Overview**, **Structure**, **Browse**, **ERD Designer** (kéo thả, Fit to Screen, Minimap, nhảy bảng nhanh, **xuất `.svg`**), **SQL** (gợi ý **Autocomplete** bảng/cột, lịch sử query, giới hạn 500 dòng + **Cancel** thật). Tự khóa chỉ đọc nếu phát hiện `-wal`/`-journal`/`-shm` hoạt động |
+| **Cơ sở dữ liệu (Workbench)** | `.sqlite`, `.sqlite3`, `.db`, `.s3db`, `.sql` (MySQL/MariaDB, SQLite & PostgreSQL dump) | Xem và sửa trực tiếp kiểu phpMyAdmin: **Overview**, **Structure** (thêm bảng/cột, sửa DDL trực tiếp), **Browse** (nhấp đúp sửa ô, thêm/xóa dòng trên cả SQLite và `.sql`), **ERD Designer** (kéo thả không giới hạn trên không gian `10×`, Fit to Screen, Minimap, nhảy bảng nhanh, **xuất `.svg`**), **SQL** (Autocomplete bảng/cột, lịch sử query, giới hạn 500 dòng + **Cancel** thật). Tự khóa chỉ đọc nếu phát hiện `-wal`/`-journal`/`-shm` hoạt động |
 | **File nén** | `.zip`, `.jar`, `.war`, `.ipa`, `.whl`, `.vsix`, `.tar`, `.gz`, `.tgz` | Xem trước file bên trong (hỗ trợ **nhập mật khẩu giải mã ZIP: ZipCrypto & AES-128/192/256** ngay trong bộ nhớ), thêm/đổi tên/xóa/giải nén an toàn |
 | **Gói app Android** | `.xapk`, `.apkm`, `.apks`, `.aab`, `.apk` | Hiện thẻ thông tin app (icon, tên, package, version, SDK, permissions, split APK, OBB), duyệt & xem trước file con |
 | **File mã hóa** | `.gpg`, `.pgp`, `.asc`, `.age`, `.kdbx`, `.kdb`, `.enc`, `.aes`, `.vault` | Kiểm tra header mã hóa (OpenPGP, age, KeePass), thanh **Shannon Entropy** & nút mở Hex Viewer |

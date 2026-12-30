@@ -21,7 +21,7 @@ export default function CertViewer({ payload }: Props) {
         <div className="ufv-card-grid">
           {payload.certificates.map((cert, idx) => (
             <div key={idx} className="ufv-info-card">
-              <div className="ufv-sheet-bar">
+              <div className="ufv-card-title-row">
                 <strong>{t('cert.certNumber', { num: idx + 1 })}</strong>
                 <div className="ufv-spacer" />
                 <span className={`ufv-badge ${cert.isExpired ? 'ufv-badge-warn' : ''}`}>

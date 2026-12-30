@@ -3,7 +3,7 @@
 
 import { detectAndDecodeBuffer } from '../core/encodingDetector';
 import { buildSafeMarkdownExport, escapeMarkdownTableCell, escapeUntrustedMarkdownText } from '../core/markdownExporter';
-import type { SafeMarkdownExport } from '../core/protocol';
+import type { SafeMarkdownExport, SqlDumpCharSpan, SqlDumpRowSpan } from '../core/protocol';
 import { isWithoutRowidTable, stripSqlCommentsAndStrings } from '../core/sqliteHelpers';
 
 export type SqlDumpDialect = 'mysql-mariadb' | 'sqlite' | 'postgresql' | 'unknown';
@@ -37,7 +37,10 @@ export interface SqlDumpTable {
   engine?: string;
   charset?: string;
   rawDdl: string;
+  ddlSpan?: SqlDumpCharSpan;
+  lastInsertEnd?: number;
   sampleRows: unknown[][];
+  sampleRowSpans?: SqlDumpRowSpan[];
   sampleColumns: string[];
   totalInsertedRowsSeen: number;
   sampleTruncated: boolean;
@@ -84,10 +87,12 @@ export interface SqlDumpPayload {
   totalBytesScanned: number;
   statementCount: number;
   rawSourcePreview?: string;
+  rawSourceEditable?: boolean;
   markdownExport?: SafeMarkdownExport;
 }
 
 const MAX_SCAN_CHARS = 8 * 1024 * 1024;
+const MAX_EDITABLE_SQL_CHARS = 2 * 1024 * 1024;
 const MAX_STATEMENTS = 50_000;
 const MAX_TABLES = 500;
 const MAX_VIEWS = 200;
@@ -302,11 +307,18 @@ function readWordAt(text: string, idx: number): { word: string; end: number } {
   return { word: text.slice(idx, end), end };
 }
 
+interface SqlStatementSpan {
+  text: string;
+  start: number;
+  end: number;
+  delimiterEnd: number;
+}
+
 function splitSqlStatements(
   sql: string,
   opts: { allowHashComments: boolean; allowBackslashEscapes: boolean; allowBracketIdents: boolean },
-): { statements: string[]; truncated: boolean } {
-  const statements: string[] = [];
+): { statements: SqlStatementSpan[]; truncated: boolean } {
+  const statements: SqlStatementSpan[] = [];
   let delimiter = ';';
   let start = 0;
   let i = 0;
@@ -316,16 +328,24 @@ function splitSqlStatements(
   let beginDepth = 0;
   let truncated = false;
 
-  const pushStatement = (endIdx: number) => {
-    const stmt = sql.slice(start, endIdx).trim();
-    if (stmt.length > 0) {
+  const pushStatement = (endIdx: number, delimEndIdx: number) => {
+    let s = start;
+    let e = endIdx;
+    while (s < e && /\s/.test(sql[s])) s++;
+    while (e > s && /\s/.test(sql[e - 1])) e--;
+    if (e > s) {
       if (statements.length >= MAX_STATEMENTS) {
         truncated = true;
         return;
       }
-      statements.push(stmt);
+      statements.push({
+        text: sql.slice(s, e),
+        start: s,
+        end: e,
+        delimiterEnd: delimEndIdx,
+      });
     }
-    start = endIdx;
+    start = delimEndIdx;
     inTrigger = false;
     triggerCheckDone = false;
     beginDepth = 0;
@@ -341,7 +361,7 @@ function splitSqlStatements(
         const rawLine = (lineEnd === -1 ? sql.slice(ws) : sql.slice(ws, lineEnd)).trim();
         const nextDelim = rawLine.slice(9).trim();
         if (nextDelim.length > 0 && nextDelim.length <= 16) {
-          pushStatement(i);
+          pushStatement(i, i);
           delimiter = nextDelim;
           i = lineEnd === -1 ? sql.length : lineEnd + 1;
           start = i;
@@ -365,7 +385,7 @@ function splitSqlStatements(
             break;
           }
         }
-        pushStatement(endCopy);
+        pushStatement(endCopy, endCopy);
         if (truncated) return { statements, truncated };
         i = endCopy;
         start = i;
@@ -382,7 +402,7 @@ function splitSqlStatements(
       (beginDepth === 0 || delimiter !== ';') &&
       sql.startsWith(delimiter, i)
     ) {
-      pushStatement(i);
+      pushStatement(i, i + delimiter.length);
       if (truncated) {
         return { statements, truncated };
       }
@@ -544,7 +564,7 @@ function splitSqlStatements(
     i++;
   }
 
-  pushStatement(sql.length);
+  pushStatement(sql.length, sql.length);
   return { statements, truncated };
 }
 
@@ -655,14 +675,22 @@ function findMatchingParen(
   return -1;
 }
 
-function splitTopLevelComma(
+function splitTopLevelCommaWithSpans(
   text: string,
   opts: { allowHashComments: boolean; allowBackslashEscapes: boolean; allowBracketIdents: boolean },
-): string[] {
-  const parts: string[] = [];
+): Array<{ text: string; start: number; end: number }> {
+  const parts: Array<{ text: string; start: number; end: number }> = [];
   let depth = 0;
   let start = 0;
   let i = 0;
+
+  const pushSlice = (segStart: number, segEnd: number) => {
+    let s = segStart;
+    let e = segEnd;
+    while (s < e && /\s/.test(text[s])) s++;
+    while (e > s && /\s/.test(text[e - 1])) e--;
+    parts.push({ text: text.slice(s, e), start: s, end: e });
+  };
 
   while (i < text.length) {
     const ch = text[i];
@@ -752,14 +780,21 @@ function splitTopLevelComma(
     if (ch === '(') depth++;
     else if (ch === ')' && depth > 0) depth--;
     else if (ch === ',' && depth === 0) {
-      parts.push(text.slice(start, i));
+      pushSlice(start, i);
       start = i + 1;
     }
     i++;
   }
 
-  parts.push(text.slice(start));
+  pushSlice(start, text.length);
   return parts;
+}
+
+function splitTopLevelComma(
+  text: string,
+  opts: { allowHashComments: boolean; allowBackslashEscapes: boolean; allowBracketIdents: boolean },
+): string[] {
+  return splitTopLevelCommaWithSpans(text, opts).map((p) => p.text);
 }
 
 function stripLeadingComments(raw: string, allowHashComments: boolean): string {
@@ -1376,6 +1411,45 @@ function parseAlterTable(
         const col = table.columns.find((c) => c.name.toLowerCase() === colName.toLowerCase());
         if (col) col.autoIncrement = true;
       }
+      continue;
+    }
+
+    // ADD [COLUMN] col_name col_type ...
+    if (table && /^ADD\s+(?:COLUMN\s+)?/i.test(actionStripped)) {
+      const addMatch = action.match(/^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(`(?:``|[^`])*`|"(?:""|[^"])*"|\[[^\]]*\]|[^\s(]+)\s*([\s\S]*)$/i);
+      if (addMatch) {
+        const colName = unquoteIdent(addMatch[1]);
+        const kw = colName.toUpperCase();
+        if (kw !== 'CONSTRAINT' && kw !== 'PRIMARY' && kw !== 'FOREIGN' && kw !== 'UNIQUE' && kw !== 'INDEX' && kw !== 'KEY' && kw !== 'CHECK') {
+          const restRaw = addMatch[2].trim();
+          const restStripped = stripSqlCommentsAndStrings(restRaw, {
+            allowHashComments: opts.allowHashComments,
+            allowBackslashEscapes: opts.allowBackslashEscapes,
+            preserveDoubleQuoted: false,
+            preserveBacktickQuoted: false,
+          });
+          if (!table.columns.some((c) => c.name.toLowerCase() === colName.toLowerCase())) {
+            const colType = extractColumnType(restRaw, opts.allowBackslashEscapes);
+            const isPk = /\bPRIMARY\s+KEY\b/i.test(restStripped);
+            table.columns.push({
+              name: colName,
+              type: colType,
+              notNull: /\bNOT\s+NULL\b/i.test(restStripped),
+              defaultValue: extractDefaultValue(restRaw, restStripped, opts.allowBackslashEscapes),
+              autoIncrement: /\bAUTO_?INCREMENT\b/i.test(restStripped),
+              unique: /\bUNIQUE\b/i.test(restStripped),
+              primaryKey: isPk,
+              comment: extractColumnComment(restRaw, restStripped, opts.allowBackslashEscapes),
+            });
+            if (isPk && !table.primaryKey.includes(colName)) {
+              table.primaryKey.push(colName);
+            }
+            if (table.sampleRows.length === 0) {
+              table.sampleColumns = table.columns.map((c) => c.name);
+            }
+          }
+        }
+      }
     }
   }
 }
@@ -1403,6 +1477,9 @@ function parseInsertValueToken(raw: string, allowBackslashEscapes: boolean): unk
 
 function parseInsertInto(
   stmt: string,
+  stmtOffsetInSql: number,
+  stmtRawStart: number,
+  stmtDelimiterEnd: number,
   opts: { allowHashComments: boolean; allowBackslashEscapes: boolean; allowBracketIdents: boolean },
   tableMap: Map<string, SqlDumpTable>,
   warnings: string[],
@@ -1441,6 +1518,12 @@ function parseInsertInto(
     table.sampleColumns = explicitCols;
   }
 
+  table.lastInsertEnd = stmtDelimiterEnd;
+
+  const stmtRows: SqlDumpRowSpan[] = [];
+  let totalTuplesInStmt = 0;
+  let prevCommaAbs: number | undefined;
+
   let pos = cursor + valuesMatch[0].length;
   while (pos < stmt.length) {
     // Skip whitespace & comments between tuples
@@ -1456,27 +1539,53 @@ function parseInsertInto(
       break;
     }
 
+    totalTuplesInStmt++;
     if (table.totalInsertedRowsSeen < MAX_INSERT_ROWS_COUNTED) {
       table.totalInsertedRowsSeen++;
     }
 
+    const afterClosePos = closeTupleIdx + 1;
+    const afterTuple = stripLeadingComments(stmt.slice(afterClosePos), opts.allowHashComments);
+    const commaPosLocal = stmt.length - afterTuple.length;
+    const hasNextComma = stmt[commaPosLocal] === ',';
+    const nextCommaAbs = hasNextComma ? stmtOffsetInSql + commaPosLocal : undefined;
+
     if (table.sampleRows.length < MAX_SAMPLE_ROWS_PER_TABLE) {
       const tupleBody = stmt.slice(pos + 1, closeTupleIdx);
-      const rawTokens = splitTopLevelComma(tupleBody, opts);
-      const row = rawTokens.map((tok) => parseInsertValueToken(tok, opts.allowBackslashEscapes));
+      const tupleBodyAbsStart = stmtOffsetInSql + pos + 1;
+      const rawTokenSpans = splitTopLevelCommaWithSpans(tupleBody, opts);
+      const row = rawTokenSpans.map((tok) => parseInsertValueToken(tok.text, opts.allowBackslashEscapes));
       table.sampleRows.push(row);
+      const rowSpan: SqlDumpRowSpan = {
+        tupleStart: stmtOffsetInSql + pos,
+        tupleEnd: stmtOffsetInSql + closeTupleIdx + 1,
+        stmtStart: stmtRawStart,
+        stmtDelimiterEnd,
+        rowCountInStmt: 0,
+        prevCommaPos: prevCommaAbs,
+        nextCommaPos: nextCommaAbs,
+        cellSpans: rawTokenSpans.map((tok) => ({
+          start: tupleBodyAbsStart + tok.start,
+          end: tupleBodyAbsStart + tok.end,
+        })),
+      };
+      if (!table.sampleRowSpans) table.sampleRowSpans = [];
+      table.sampleRowSpans.push(rowSpan);
+      stmtRows.push(rowSpan);
     } else {
       table.sampleTruncated = true;
     }
 
-    pos = closeTupleIdx + 1;
-    const afterTuple = stripLeadingComments(stmt.slice(pos), opts.allowHashComments);
-    pos = stmt.length - afterTuple.length;
-    if (stmt[pos] === ',') {
-      pos++;
+    if (hasNextComma) {
+      prevCommaAbs = nextCommaAbs;
+      pos = commaPosLocal + 1;
       continue;
     }
     break;
+  }
+
+  for (const rs of stmtRows) {
+    rs.rowCountInStmt = totalTuplesInStmt;
   }
 }
 
@@ -1586,14 +1695,20 @@ export function parseSqlDump(
   let databaseName = header.databaseName;
   let charset = header.charset;
 
-  for (const rawStmt of statements) {
-    const stmt = stripLeadingComments(rawStmt, dialectOpts.allowHashComments).trim();
+  for (const stmtSpan of statements) {
+    const rawStmt = stmtSpan.text;
+    const strippedLead = stripLeadingComments(rawStmt, dialectOpts.allowHashComments);
+    const leadOffset = rawStmt.length - strippedLead.length;
+    const stmt = strippedLead.trim();
     if (!stmt) continue;
+    const stmtAbsStart = stmtSpan.start + leadOffset;
 
     // Handle MySQL conditional comment directive: /*!40101 SET NAMES utf8mb4 */
     const condMatch = stmt.match(/^\/\*!\d+\s+([\s\S]+?)\s*\*\/$/);
     const effective = condMatch ? condMatch[1].trim() : stmt;
     if (!effective) continue;
+    const effectiveAbsStart = condMatch ? stmtAbsStart + stmt.indexOf(effective) : stmtAbsStart;
+    const effectiveAbsEnd = effectiveAbsStart + effective.length;
 
     const upperHead = effective.slice(0, 64).toUpperCase();
 
@@ -1621,6 +1736,7 @@ export function parseSqlDump(
       }
       const table = parseCreateTable(effective, dialectOpts, indexes);
       if (table) {
+        table.ddlSpan = { start: effectiveAbsStart, end: effectiveAbsEnd };
         tables.push(table);
         tableMap.set(table.name.toLowerCase(), table);
         if (!charset && table.charset) {
@@ -1753,7 +1869,16 @@ export function parseSqlDump(
     }
 
     if (/^INSERT\s+/i.test(effective)) {
-      parseInsertInto(effective, dialectOpts, tableMap, warnings, warnedMissingTables);
+      parseInsertInto(
+        effective,
+        effectiveAbsStart,
+        stmtAbsStart,
+        stmtSpan.delimiterEnd,
+        dialectOpts,
+        tableMap,
+        warnings,
+        warnedMissingTables,
+      );
     }
   }
 
@@ -1766,6 +1891,7 @@ export function parseSqlDump(
           ? 'Hỗ trợ cú pháp dump PostgreSQL (pg_dump: CREATE TABLE, SERIAL, ALTER TABLE ONLY, COPY FROM stdin, $$ triggers).'
           : 'Không nhận diện chắc chắn phương ngữ (đã quét theo chế độ tổng quát). Hỗ trợ: MySQL/MariaDB, SQLite và PostgreSQL.';
 
+  const rawSourceEditable = !scanTruncated && rawSql.length <= MAX_EDITABLE_SQL_CHARS;
   const basePayload: Omit<SqlDumpPayload, 'markdownExport'> = {
     kind: 'sqlDump',
     fileName,
@@ -1784,7 +1910,8 @@ export function parseSqlDump(
     scanTruncated,
     totalBytesScanned,
     statementCount: statements.length,
-    rawSourcePreview: rawSql.length > 65_536 ? rawSql.slice(0, 65_536) + '\n-- ... [preview truncated]' : rawSql,
+    rawSourcePreview: rawSql.length > MAX_EDITABLE_SQL_CHARS ? rawSql.slice(0, 65_536) + '\n-- ... [preview truncated]' : rawSql,
+    rawSourceEditable,
   };
 
   return {

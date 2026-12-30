@@ -13,7 +13,9 @@ import type {
   SqliteStructureInfo,
 } from '../../core/protocol';
 import { matchesSmartText } from '../../core/textSearch';
+import { DialogModal, useDialogModal } from '../components/DialogModal';
 import { HighlightText } from '../components/HighlightText';
+import { Icon } from '../components/Icons';
 import { SearchBar } from '../components/SearchBar';
 import { useI18n, type I18nContextValue } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
@@ -121,6 +123,7 @@ function formatBytes(bytes: number): string {
 
 export default function SqliteViewer({ payload, canEdit }: Props) {
   const { t } = useI18n();
+  const { dialog, setDialog, closeDialog } = useDialogModal();
   const [overview, setOverview] = useState<SqliteOverviewInfo | null>(payload.overview ?? null);
   const [activeTab, setActiveTab] = useState<WorkbenchTab>('overview');
   const [activeTable, setActiveTable] = useState<string | null>(payload.overview?.tables[0]?.name ?? null);
@@ -435,9 +438,8 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
     setShowInsertModal(false);
   };
 
-  const deleteSelectedRows = () => {
+  const performDeleteSelectedRows = () => {
     if (!browseData || selectedRows.size === 0 || !currentWritableOps.canDelete) return;
-    if (!window.confirm(t('sqlite.deleteRowsConfirm', { count: selectedRows.size, table: browseData.name }))) return;
     if (!browseData.isWithoutRowid && browseData.objectType === 'table' && browseData.hasRowidColumn) {
       const rowidIdx = browseData.columns.indexOf(ROWID_ALIAS);
       const rowids = Array.from(selectedRows)
@@ -571,20 +573,51 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
     setAddColDraft({ name: '', type: 'TEXT', notNull: false, primaryKey: false, autoIncrement: false, defaultValue: '' });
   };
 
+  const deleteSelectedRows = () => {
+    if (!browseData || selectedRows.size === 0 || !currentWritableOps.canDelete) return;
+    setDialog({
+      kind: 'confirm',
+      title: t('common.delete'),
+      message: t('sqlite.deleteRowsConfirm', { count: selectedRows.size, table: browseData.name }),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      danger: true,
+      onConfirm: performDeleteSelectedRows,
+    });
+  };
+
   const dropTable = (name: string) => {
-    if (!window.confirm(t('sqlite.dropTableConfirm', { name }))) return;
-    getVsCodeApi().postMessage({
-      type: 'sqliteAlterStructure',
-      alter: { action: 'dropTable', table: name, ifExists: true },
+    setDialog({
+      kind: 'confirm',
+      title: t('sqlite.dropTableBtn'),
+      message: t('sqlite.dropTableConfirm', { name }),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      danger: true,
+      onConfirm: () => {
+        getVsCodeApi().postMessage({
+          type: 'sqliteAlterStructure',
+          alter: { action: 'dropTable', table: name, ifExists: true },
+        });
+      },
     });
   };
 
   const dropColumn = (colName: string) => {
     if (!structure) return;
-    if (!window.confirm(t('sqlite.dropColConfirm', { col: colName, table: structure.name }))) return;
-    getVsCodeApi().postMessage({
-      type: 'sqliteAlterStructure',
-      alter: { action: 'dropColumn', table: structure.name, column: colName },
+    setDialog({
+      kind: 'confirm',
+      title: t('sqlite.dropColTitle'),
+      message: t('sqlite.dropColConfirm', { col: colName, table: structure.name }),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      danger: true,
+      onConfirm: () => {
+        getVsCodeApi().postMessage({
+          type: 'sqliteAlterStructure',
+          alter: { action: 'dropColumn', table: structure.name, column: colName },
+        });
+      },
     });
   };
 
@@ -692,7 +725,10 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
 
         {triggerBanner && (
           <div className="ufv-banner ufv-banner-info">
-            <span>⚡ {triggerBanner}</span>
+            <span className="ufv-inline-icon">
+              <Icon name="bolt" />
+              <span>{triggerBanner}</span>
+            </span>
             <button
               className="ufv-btn"
               onClick={() => {
@@ -779,7 +815,8 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                     PRAGMA integrity_check: {integrity.integrityMessages.join(', ')}
                   </div>
                   {integrity.foreignKeyViolations.length > 0 && (
-                    <table className="ufv-table ufv-db-mini-table">
+                    <div className="ufv-table-scroll">
+                      <table className="ufv-table ufv-db-mini-table">
                       <thead>
                         <tr>
                           <th>Table</th>
@@ -798,7 +835,8 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                           </tr>
                         ))}
                       </tbody>
-                    </table>
+                      </table>
+                    </div>
                   )}
                 </div>
               )}
@@ -843,7 +881,8 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
 
             <div className="ufv-info-card ufv-db-section">
               <h4>{t('common.columns', { count: structure.columns.length })}</h4>
-              <table className="ufv-table ufv-db-mini-table">
+              <div className="ufv-table-scroll">
+                <table className="ufv-table ufv-db-mini-table">
                 <thead>
                   <tr>
                     <th>#</th>
@@ -862,10 +901,12 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                         <strong>{c.name}</strong>
                       </td>
                       <td>{c.type || 'ANY'}</td>
-                      <td className="ufv-db-badges">
-                        {c.pk > 0 && <span className="ufv-key-pill ufv-key-pk">PK</span>}
-                        {fkColSet.has(c.name) && <span className="ufv-key-pill ufv-key-fk">FK</span>}
-                        {c.notNull && <span className="ufv-key-pill">NOT NULL</span>}
+                      <td>
+                        <div className="ufv-db-badges">
+                          {c.pk > 0 && <span className="ufv-key-pill ufv-key-pk">PK</span>}
+                          {fkColSet.has(c.name) && <span className="ufv-key-pill ufv-key-fk">FK</span>}
+                          {c.notNull && <span className="ufv-key-pill">NOT NULL</span>}
+                        </div>
                       </td>
                       <td>{c.defaultValue ?? '—'}</td>
                       {canEdit && structure.objectType === 'table' && (
@@ -883,13 +924,15 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+                </table>
+              </div>
             </div>
 
             {structure.foreignKeys.length > 0 && (
               <div className="ufv-info-card ufv-db-section">
                 <h4>{t('common.foreignKeys', { count: structure.foreignKeys.length })}</h4>
-                <table className="ufv-table ufv-db-mini-table">
+                <div className="ufv-table-scroll">
+                  <table className="ufv-table ufv-db-mini-table">
                   <thead>
                     <tr>
                       <th>{t('sqlite.fkFrom')}</th>
@@ -910,14 +953,16 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                  </table>
+                </div>
               </div>
             )}
 
             {structure.indexes.length > 0 && (
               <div className="ufv-info-card ufv-db-section">
                 <h4>{t('common.indexes', { count: structure.indexes.length })}</h4>
-                <table className="ufv-table ufv-db-mini-table">
+                <div className="ufv-table-scroll">
+                  <table className="ufv-table ufv-db-mini-table">
                   <thead>
                     <tr>
                       <th>{t('sqlite.idxName')}</th>
@@ -936,7 +981,8 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                  </table>
+                </div>
               </div>
             )}
 
@@ -1117,7 +1163,10 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                                   NULL
                                 </label>
                                 <button className="ufv-btn ufv-btn-primary" onClick={commitInlineEdit}>
-                                  ✓
+                                  <Icon name="check" />
+                                </button>
+                                <button className="ufv-btn ufv-btn-ghost" onClick={() => setEditingCell(null)}>
+                                  <Icon name="close" />
                                 </button>
                               </div>
                             ) : rawVal === null || rawVal === undefined ? (
@@ -1199,7 +1248,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
                 ))}
               </div>
             )}
-            <div className="ufv-sheet-bar">
+            <div className="ufv-sql-action-bar">
               <button className="ufv-btn ufv-btn-primary" onClick={runSqlQuery} disabled={sqlRunning}>
                 {sqlRunning ? t('sqlite.sqlRunning') : t('sqlite.sqlRunBtn')}
               </button>
@@ -1513,6 +1562,7 @@ export default function SqliteViewer({ payload, canEdit }: Props) {
           </div>
         </div>
       )}
+      <DialogModal state={dialog} onClose={closeDialog} />
     </div>
   );
 }

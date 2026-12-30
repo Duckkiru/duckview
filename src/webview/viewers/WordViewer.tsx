@@ -47,6 +47,14 @@ export default function WordViewer({ payload, canEdit }: Props) {
   }, [cleanHtml, payload.rawDocxBase64]);
 
   useEffect(() => {
+    if (canEdit) {
+      setMode('edit');
+    } else {
+      setMode((prev) => (prev === 'edit' ? 'clean' : prev));
+    }
+  }, [canEdit]);
+
+  useEffect(() => {
     return onHostMessage((msg) => {
       if (msg.type === 'docxLayoutBytes') {
         setLayoutLoading(false);

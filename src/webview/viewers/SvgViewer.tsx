@@ -28,6 +28,12 @@ export default function SvgViewer({ payload, canEdit }: Props) {
     setQuery('');
   }, [payload]);
 
+  useEffect(() => {
+    if (canEdit) {
+      setTab('raw');
+    }
+  }, [canEdit]);
+
   const search = useMemo(
     () => searchLinesInText(xmlDraft, query, { matchExact, useRegex }),
     [xmlDraft, query, matchExact, useRegex],
