@@ -48,11 +48,11 @@
   --ufv-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.34);
   --ufv-font: "Inter", "Segoe UI", var(--vscode-font-family, system-ui, -apple-system, sans-serif);
   --ufv-mono: "JetBrains Mono", "Cascadia Code", var(--vscode-editor-font-family, Consolas, monospace);
-  --ufv-radius: 16px;
-  --ufv-radius-sm: 10px;
-  --ufv-radius-md: 16px;
-  --ufv-radius-lg: 22px;
-  --ufv-radius-pill: 999px;
+  --ufv-radius: 6px;
+  --ufv-radius-sm: 4px;
+  --ufv-radius-md: 6px;
+  --ufv-radius-lg: 8px;
+  --ufv-radius-pill: 5px;
   color-scheme: light dark;
 }
 
@@ -184,7 +184,7 @@ body,
 
 ::-webkit-scrollbar-thumb {
   background: var(--ufv-border);
-  border-radius: var(--ufv-radius-pill);
+  border-radius: 999px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
@@ -319,12 +319,12 @@ body,
   flex: 1;
 }
 
-/* Segmented control — pill >75% rounded with high contrast */
+/* Segmented control — crisp firm corners (80%-85% square) */
 .ufv-seg {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: var(--ufv-radius-pill);
+  border-radius: var(--ufv-radius-md);
   background: var(--ufv-seg-track);
   border: 1px solid var(--ufv-control-border);
   gap: 2px;
@@ -336,7 +336,7 @@ body,
   color: var(--ufv-fg-secondary);
   padding: 0 10px;
   height: 23px;
-  border-radius: var(--ufv-radius-pill);
+  border-radius: var(--ufv-radius-sm);
   cursor: pointer;
   font-family: var(--ufv-font);
   font-size: 11.5px;
@@ -363,7 +363,7 @@ body,
   box-shadow: var(--ufv-shadow-sm);
 }
 
-/* Modern crisp pill buttons */
+/* Modern crisp buttons */
 .ufv-btn {
   display: inline-flex;
   align-items: center;
@@ -374,7 +374,7 @@ body,
   background: var(--ufv-control-bg);
   color: var(--ufv-fg);
   border: 1px solid var(--ufv-control-border);
-  border-radius: var(--ufv-radius-pill);
+  border-radius: var(--ufv-radius-md);
   cursor: pointer;
   font-family: var(--ufv-font);
   font-size: 11.5px;
@@ -1640,7 +1640,7 @@ body,
 .ufv-entropy-meter {
   width: 100%;
   height: 10px;
-  border-radius: var(--ufv-radius-pill);
+  border-radius: 999px;
   overflow: hidden;
   appearance: none;
   border: 1px solid var(--ufv-border);

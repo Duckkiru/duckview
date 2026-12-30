@@ -219,7 +219,7 @@ export default function ErdDesigner({ graph, onSelectTable }: Props) {
             return `${badgeEl}<text x="${badge ? 30 : 10}" y="${y}" font-size="11" fill="#1e293b">${escapeXmlAttr(col.name.slice(0, 18))}</text><text x="${node.width - 10}" y="${y}" text-anchor="end" font-size="10" fill="#64748b">${escapeXmlAttr((col.type || 'ANY').slice(0, 10))}</text>`;
           })
           .join('');
-        return `<g transform="translate(${node.x},${node.y})"><rect width="${node.width}" height="${node.height}" rx="16" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2" /><rect width="${node.width}" height="${ERD_HEADER_HEIGHT}" rx="16" fill="${table.type === 'view' ? '#e0f2fe' : '#f3e8ff'}" /><rect y="${ERD_HEADER_HEIGHT - 16}" width="${node.width}" height="16" fill="${table.type === 'view' ? '#e0f2fe' : '#f3e8ff'}" /><text x="10" y="21" font-size="12" font-weight="700" fill="#0f172a">${escapeXmlAttr(table.name)}</text>${colsSvg}</g>`;
+        return `<g transform="translate(${node.x},${node.y})"><rect width="${node.width}" height="${node.height}" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2" /><rect width="${node.width}" height="${ERD_HEADER_HEIGHT}" rx="6" fill="${table.type === 'view' ? '#e0f2fe' : '#f3e8ff'}" /><rect y="${ERD_HEADER_HEIGHT - 6}" width="${node.width}" height="6" fill="${table.type === 'view' ? '#e0f2fe' : '#f3e8ff'}" /><text x="10" y="21" font-size="12" font-weight="700" fill="#0f172a">${escapeXmlAttr(table.name)}</text>${colsSvg}</g>`;
       })
       .join('\n');
 
@@ -413,15 +413,15 @@ ${nodeSvg}
                   }}
                   onDoubleClick={() => onSelectTable?.(node.name)}
                 >
-                  <rect width={node.width} height={node.height} rx={16} ry={16} className="ufv-erd-card" />
+                  <rect width={node.width} height={node.height} rx={6} ry={6} className="ufv-erd-card" />
                   <rect
                     width={node.width}
                     height={ERD_HEADER_HEIGHT}
-                    rx={16}
-                    ry={16}
+                    rx={6}
+                    ry={6}
                     className={table.type === 'view' ? 'ufv-erd-head-view' : 'ufv-erd-head-table'}
                   />
-                  <rect y={ERD_HEADER_HEIGHT - 16} width={node.width} height={16} className={table.type === 'view' ? 'ufv-erd-head-view' : 'ufv-erd-head-table'} />
+                  <rect y={ERD_HEADER_HEIGHT - 6} width={node.width} height={6} className={table.type === 'view' ? 'ufv-erd-head-view' : 'ufv-erd-head-table'} />
                   <text x={10} y={21} className="ufv-erd-title">
                     {table.name.length > 21 ? `${table.name.slice(0, 20)}…` : table.name}
                   </text>
