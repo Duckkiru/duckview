@@ -15,6 +15,7 @@ import { parseRtfToPayload } from '../../src/adapters/wordAdapter';
 import { createPdfPayload } from '../../src/adapters/pdfAdapter';
 import { createSqlitePayload } from '../../src/adapters/sqliteAdapter';
 import { createMediaPayload } from '../../src/adapters/mediaAdapter';
+import { shouldReportExternalFileChange } from '../../src/core/fileAccessor';
 import type { ViewerKind } from '../../src/core/protocol';
 
 const ROOT = join(__dirname, '..', '..');
@@ -128,5 +129,27 @@ describe('All 18 formats stability, CSP alignment & activationEvents', () => {
     expect(createPdfPayload({ pdfWebviewUri: 'vscode-webview://a.pdf', fileSize: 1024, fileName: 'a.pdf' }).kind).toBe('pdf');
     expect(createSqlitePayload({ headerBytes: Buffer.from('SQLite format 3\0'), fileSize: 4096 }).kind).toBe('sqlite');
     expect((await createMediaPayload({ mediaKind: 'image', mimeType: 'image/png', webviewUri: 'vscode-webview://a.png', fileSize: 100 })).kind).toBe('media');
+  });
+
+  it('ignores spurious fs.watch events when size and mtimeMs did not genuinely change', () => {
+    const initial = { size: 50200, mtimeMs: 1_798_640_000_000 };
+    expect(shouldReportExternalFileChange(initial, undefined, undefined, 0, 2_000)).toBe(false);
+    expect(shouldReportExternalFileChange(initial, initial, undefined, 0, 2_000)).toBe(false);
+    expect(
+      shouldReportExternalFileChange({ size: 50200, mtimeMs: initial.mtimeMs + 12 }, initial, undefined, 0, 2_000),
+    ).toBe(false);
+
+    const saved = { size: 51000, mtimeMs: initial.mtimeMs + 5_000 };
+    expect(shouldReportExternalFileChange(saved, initial, saved, 10_000, 10_200)).toBe(false);
+    expect(
+      shouldReportExternalFileChange({ size: 51000, mtimeMs: saved.mtimeMs + 400 }, initial, saved, 10_000, 10_400),
+    ).toBe(false);
+
+    expect(
+      shouldReportExternalFileChange({ size: 50200, mtimeMs: initial.mtimeMs + 2_000 }, initial, undefined, 0, 20_000),
+    ).toBe(true);
+    expect(
+      shouldReportExternalFileChange({ size: 50500, mtimeMs: initial.mtimeMs }, initial, undefined, 0, 20_000),
+    ).toBe(true);
   });
 });

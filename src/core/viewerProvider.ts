@@ -21,7 +21,7 @@ import { ChunkedReader } from './chunkedReader';
 import { CircuitBreaker } from './circuitBreaker';
 import { buildWebviewCsp, createCspNonce, getCspProfileForViewer, predictInitialCspKind } from './csp';
 import { convertDocumentToPdfWithLibreOffice, detectExternalTool } from './externalTools';
-import { createFileAccessor, type FileAccessor, type FileDisposable } from './fileAccessor';
+import { createFileAccessor, shouldReportExternalFileChange, type FileAccessor, type FileDisposable } from './fileAccessor';
 import { detectFileFormat } from './formatDetector';
 import { resolveUiLocale, tHost, type HostI18nKey } from './hostI18n';
 import { buildSafeMarkdownExport } from './markdownExporter';
@@ -119,6 +119,7 @@ interface SessionResources {
   editConfirmedInTab: boolean;
   dirty: boolean;
   backupCreated: boolean;
+  lastKnownStat?: { size: number; mtimeMs: number };
   lastSavedStat?: { size: number; mtimeMs: number };
   lastSavedAtMs: number;
   disposed: boolean;
@@ -487,21 +488,22 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       }
     };
 
-    // Bug #6 fix: compare `lastSavedStat` + short time window instead of single boolean
+    // Compare against both the loaded snapshot (`lastKnownStat`) and `lastSavedStat`
+    // so spurious Windows `fs.watch` events never raise false reload banners.
     session.watcher = accessor.watch(async () => {
       if (session.disposed) return;
       const st = await accessor.stat().catch(() => null);
-      if (!st) return;
       if (
-        session.lastSavedStat &&
-        st.size === session.lastSavedStat.size &&
-        Math.abs(st.mtimeMs - session.lastSavedStat.mtimeMs) < 50
+        !shouldReportExternalFileChange(
+          st,
+          session.lastKnownStat,
+          session.lastSavedStat,
+          session.lastSavedAtMs,
+        )
       ) {
         return;
       }
-      if (Date.now() - session.lastSavedAtMs < 1000 && session.lastSavedStat?.size === st.size) {
-        return;
-      }
+      if (!st) return;
       this.circuitBreaker.reset(document.uri.toString());
       post({ type: 'fileChanged', mtimeMs: st.mtimeMs, fileSize: st.size });
     });
@@ -553,6 +555,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           return;
         }
 
+        session.lastKnownStat = { size: stat.size, mtimeMs: stat.mtimeMs };
         const fingerprint = `${stat.size}:${Math.floor(stat.mtimeMs)}`;
         const breakerState = this.circuitBreaker.check(document.uri.toString(), fingerprint);
 
@@ -2203,7 +2206,10 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           },
         );
         if (res.backupPath) session.backupCreated = true;
-        if (res.savedStat) session.lastSavedStat = res.savedStat;
+        if (res.savedStat) {
+          session.lastSavedStat = res.savedStat;
+          session.lastKnownStat = res.savedStat;
+        }
         session.lastSavedAtMs = Date.now();
         session.pendingHexPatches = [];
         session.dirty = false;
@@ -2276,7 +2282,10 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         onTempFinished: (p) => this.untrackTempFile(p),
       });
       if (res.backupPath) session.backupCreated = true;
-      if (res.savedStat) session.lastSavedStat = res.savedStat;
+      if (res.savedStat) {
+        session.lastSavedStat = res.savedStat;
+        session.lastKnownStat = res.savedStat;
+      }
       session.lastSavedAtMs = Date.now();
       session.dirty = false;
       await deleteHotExitBackup(session.document.backupId);

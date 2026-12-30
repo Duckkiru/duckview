@@ -10,6 +10,43 @@ export interface FileStatInfo {
   isLocalFs: boolean;
 }
 
+export interface FileStatSnapshot {
+  size: number;
+  mtimeMs: number;
+}
+
+/**
+ * Guards against spurious Windows `fs.watch()` events (antivirus scans, Explorer/indexer touches)
+ * and echoes from DuckView's own saves. Only reports a change when size or mtime genuinely shifted.
+ */
+export function shouldReportExternalFileChange(
+  current: FileStatSnapshot | null | undefined,
+  lastKnown: FileStatSnapshot | undefined,
+  lastSaved: FileStatSnapshot | undefined,
+  lastSavedAtMs: number,
+  nowMs = Date.now(),
+  mtimeToleranceMs = 50,
+): boolean {
+  if (!current || !lastKnown) return false;
+  if (
+    current.size === lastKnown.size &&
+    Math.abs(current.mtimeMs - lastKnown.mtimeMs) < mtimeToleranceMs
+  ) {
+    return false;
+  }
+  if (
+    lastSaved &&
+    current.size === lastSaved.size &&
+    Math.abs(current.mtimeMs - lastSaved.mtimeMs) < mtimeToleranceMs
+  ) {
+    return false;
+  }
+  if (nowMs - lastSavedAtMs < 1000 && lastSaved?.size === current.size) {
+    return false;
+  }
+  return true;
+}
+
 export interface FileDisposable {
   dispose(): void;
 }
