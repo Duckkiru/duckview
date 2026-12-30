@@ -117,7 +117,7 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
   const safeIcon = isSafeImageDataUri(payload.iconDataUri) ? payload.iconDataUri : undefined;
 
   return (
-    <div className="ufv-doc-container">
+    <div className="ufv-sheet-root">
       <div className="ufv-sheet-bar">
         <span className="ufv-ext-pill">{payload.packageFormat.toUpperCase()}</span>
         <button
@@ -152,7 +152,8 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
       </div>
 
       {activeTab === 'overview' ? (
-        <div className="ufv-card-grid">
+        <div className="ufv-scroll-body">
+          <div className="ufv-card-grid">
           <div className="ufv-info-card">
             <div className="ufv-card-head">
               <div className="ufv-sheet-bar">
@@ -325,6 +326,7 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
               )}
             </div>
           )}
+          </div>
         </div>
       ) : (
         <div className="ufv-split">
@@ -355,25 +357,29 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
                 </button>
               ))}
             </div>
-            {filteredEntries.map((entry) => (
-              <button
-                key={entry.path}
-                className={`ufv-entry-btn ${selectedPath === entry.path ? 'ufv-btn-active' : ''}`}
-                disabled={entry.isDirectory}
-                onClick={() => openEntry(entry.path)}
-              >
-                <span>
-                  {entry.isEncrypted ? '[ENC] ' : ''}
-                  <HighlightText text={entry.path} query={filter} matchExact={filterExact} useRegex={filterRegex} />
-                </span>
-                <span className="ufv-badge">{formatBytes(entry.uncompressedSize)}</span>
-              </button>
-            ))}
+            <div className="ufv-list-scroll">
+              {filteredEntries.map((entry) => (
+                <button
+                  key={entry.path}
+                  className={`ufv-entry-btn ${selectedPath === entry.path ? 'ufv-btn-active' : ''}`}
+                  disabled={entry.isDirectory}
+                  onClick={() => openEntry(entry.path)}
+                >
+                  <span>
+                    {entry.isEncrypted ? '[ENC] ' : ''}
+                    <HighlightText text={entry.path} query={filter} matchExact={filterExact} useRegex={filterRegex} />
+                  </span>
+                  <span className="ufv-badge">{formatBytes(entry.uncompressedSize)}</span>
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="ufv-preview-pane">
             {!selectedPath && (
-              <p className="ufv-meta-muted">{t('xapk.selectPrompt')}</p>
+              <div className="ufv-preview-scroll">
+                <p className="ufv-meta-muted">{t('xapk.selectPrompt')}</p>
+              </div>
             )}
             {selectedPath && (
               <div className="ufv-sheet-bar">
@@ -393,30 +399,37 @@ export default function XapkViewer({ payload, onOpenHex }: Props) {
               </div>
             )}
             {selectedPath && !preview && (
-              <p className="ufv-meta-muted">{t('xapk.inspecting', { path: selectedPath })}</p>
+              <div className="ufv-preview-scroll">
+                <p className="ufv-meta-muted">{t('xapk.inspecting', { path: selectedPath })}</p>
+              </div>
             )}
             {preview && (
-              <div>
-                {preview.truncated && (
-                  <div className="ufv-badge ufv-badge-warn">{t('xapk.truncatedWarn')}</div>
-                )}
-                {preview.contentType === 'image' && isSafeImageDataUri(preview.content) ? (
+              preview.contentType === 'image' && isSafeImageDataUri(preview.content) ? (
+                <div className="ufv-preview-scroll">
+                  {preview.truncated && (
+                    <div className="ufv-badge ufv-badge-warn">{t('xapk.truncatedWarn')}</div>
+                  )}
                   <img className="ufv-svg-img" src={preview.content} alt={preview.entryPath} />
-                ) : (
-                  <>
-                    <div className="ufv-sheet-bar">
-                      <SearchBar
-                        query={previewQuery}
-                        onQueryChange={setPreviewQuery}
-                        placeholder={t('search.previewPlaceholder')}
-                      />
-                    </div>
+                </div>
+              ) : (
+                <>
+                  <div className="ufv-sheet-bar">
+                    <SearchBar
+                      query={previewQuery}
+                      onQueryChange={setPreviewQuery}
+                      placeholder={t('search.previewPlaceholder')}
+                    />
+                    {preview.truncated && (
+                      <span className="ufv-badge ufv-badge-warn">{t('xapk.truncatedWarn')}</span>
+                    )}
+                  </div>
+                  <div className="ufv-preview-scroll">
                     <pre className="ufv-code-pre">
                       <HighlightText text={preview.content} query={previewQuery} />
                     </pre>
-                  </>
-                )}
-              </div>
+                  </div>
+                </>
+              )
             )}
           </div>
         </div>

@@ -34,7 +34,7 @@ export default function SvgViewer({ payload, canEdit }: Props) {
   );
 
   return (
-    <div>
+    <div className="ufv-sheet-root">
       <div className="ufv-sheet-bar">
         <button
           className={`ufv-btn ${tab === 'preview' ? 'ufv-btn-active' : ''}`}
@@ -79,8 +79,10 @@ export default function SvgViewer({ payload, canEdit }: Props) {
       </div>
 
       {tab === 'preview' ? (
-        <div className="ufv-svg-stage">
-          <img className="ufv-svg-img" src={payload.safeDataUri} alt="SVG Preview" />
+        <div className="ufv-scroll-body">
+          <div className="ufv-svg-stage">
+            <img className="ufv-svg-img" src={payload.safeDataUri} alt="SVG Preview" />
+          </div>
         </div>
       ) : canEdit ? (
         <textarea
@@ -92,23 +94,27 @@ export default function SvgViewer({ payload, canEdit }: Props) {
           }}
         />
       ) : query.trim() ? (
-        <div className="ufv-line-list">
-          {(filterLines ? search.matchingLineIndices : search.lines.map((_, idx) => idx)).map((lineIdx) => (
-            <div key={lineIdx} className="ufv-line-row">
-              <span className="ufv-line-num">{lineIdx + 1}</span>
-              <span className="ufv-line-text">
-                <HighlightText
-                  text={search.lines[lineIdx]}
-                  query={query}
-                  matchExact={matchExact}
-                  useRegex={useRegex}
-                />
-              </span>
-            </div>
-          ))}
+        <div className="ufv-scroll-body">
+          <div className="ufv-line-list">
+            {(filterLines ? search.matchingLineIndices : search.lines.map((_, idx) => idx)).map((lineIdx) => (
+              <div key={lineIdx} className="ufv-line-row">
+                <span className="ufv-line-num">{lineIdx + 1}</span>
+                <span className="ufv-line-text">
+                  <HighlightText
+                    text={search.lines[lineIdx]}
+                    query={query}
+                    matchExact={matchExact}
+                    useRegex={useRegex}
+                  />
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       ) : (
-        <pre className="ufv-code-pre">{payload.rawXml}</pre>
+        <div className="ufv-scroll-body">
+          <pre className="ufv-code-pre">{payload.rawXml}</pre>
+        </div>
       )}
     </div>
   );

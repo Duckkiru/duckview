@@ -109,22 +109,24 @@ export default function EpubViewer({ payload }: Props) {
             setChapterIdx(chapterHits[next].idx);
           }}
         />
-        <div className="ufv-meta-muted">{t('epub.chaptersHeading', { count: payload.chapters.length })}</div>
-        {payload.chapters.map((ch, idx) => {
-          const hits = hitCountByChapter.get(idx) ?? 0;
-          if (query.trim() && !regexError && hits === 0) return null;
-          return (
-            <button
-              key={`${ch.index}-${idx}`}
-              className={`ufv-slide-thumb ${idx === chapterIdx ? 'ufv-slide-thumb-active' : ''}`}
-              onClick={() => setChapterIdx(idx)}
-            >
-              <strong>#{ch.index}</strong>{' '}
-              <HighlightText text={ch.title.slice(0, 40)} query={query} matchExact={matchExact} useRegex={useRegex} />
-              {hits > 0 && <span className="ufv-badge"> {hits}</span>}
-            </button>
-          );
-        })}
+        <div className="ufv-pres-sidebar-list">
+          <div className="ufv-meta-muted">{t('epub.chaptersHeading', { count: payload.chapters.length })}</div>
+          {payload.chapters.map((ch, idx) => {
+            const hits = hitCountByChapter.get(idx) ?? 0;
+            if (query.trim() && !regexError && hits === 0) return null;
+            return (
+              <button
+                key={`${ch.index}-${idx}`}
+                className={`ufv-slide-thumb ${idx === chapterIdx ? 'ufv-slide-thumb-active' : ''}`}
+                onClick={() => setChapterIdx(idx)}
+              >
+                <strong>#{ch.index}</strong>{' '}
+                <HighlightText text={ch.title.slice(0, 40)} query={query} matchExact={matchExact} useRegex={useRegex} />
+                {hits > 0 && <span className="ufv-badge"> {hits}</span>}
+              </button>
+            );
+          })}
+        </div>
       </aside>
 
       <main className="ufv-epub-main">

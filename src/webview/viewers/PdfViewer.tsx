@@ -278,7 +278,7 @@ export default function PdfViewer({ payload, canEdit }: Props) {
     (Boolean(payload.pdfBase64) || (Boolean(payload.pdfWebviewUri) && payload.fileSize <= 25 * 1024 * 1024));
 
   return (
-    <div>
+    <div className="ufv-sheet-root">
       <div className="ufv-sheet-bar">
         <button className="ufv-btn" disabled={pageNum <= 1} onClick={() => setPageNum((p) => p - 1)}>
           {t('common.prev')}

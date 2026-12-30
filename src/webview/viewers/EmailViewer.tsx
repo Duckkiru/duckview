@@ -101,7 +101,7 @@ export default function EmailViewer({ payload }: Props) {
 
   if (payload.isCalendarOrContact) {
     return (
-      <div className="ufv-doc-container">
+      <div className="ufv-sheet-root">
         <div className="ufv-sheet-bar">
           <strong>{payload.subject}</strong>
           <span className="ufv-spacer" />
@@ -118,20 +118,22 @@ export default function EmailViewer({ payload }: Props) {
             error={regexErr}
           />
         </div>
-        <div className="ufv-card-grid">
-          {filteredCalendarItems.map((item, idx) => (
-            <div key={idx} className="ufv-info-card">
-              <div className="ufv-ext-pill">{item.kind}</div>
-              <h3><HighlightText text={item.title} query={query} matchExact={matchExact} useRegex={useRegex} /></h3>
-              {item.start && <div className="ufv-kv"><span>{t('email.start')}</span><span>{item.start}</span></div>}
-              {item.end && <div className="ufv-kv"><span>{t('email.end')}</span><span>{item.end}</span></div>}
-              {item.location && <div className="ufv-kv"><span>{t('email.location')}</span><span><HighlightText text={item.location} query={query} matchExact={matchExact} useRegex={useRegex} /></span></div>}
-              {item.email && <div className="ufv-kv"><span>{t('email.email')}</span><span><HighlightText text={item.email} query={query} matchExact={matchExact} useRegex={useRegex} /></span></div>}
-              {item.phone && <div className="ufv-kv"><span>{t('email.phone')}</span><span><HighlightText text={item.phone} query={query} matchExact={matchExact} useRegex={useRegex} /></span></div>}
-              {item.organization && <div className="ufv-kv"><span>{t('email.org')}</span><span><HighlightText text={item.organization} query={query} matchExact={matchExact} useRegex={useRegex} /></span></div>}
-              {item.description && <p className="ufv-meta-muted"><HighlightText text={item.description} query={query} matchExact={matchExact} useRegex={useRegex} /></p>}
-            </div>
-          ))}
+        <div className="ufv-scroll-body">
+          <div className="ufv-card-grid">
+            {filteredCalendarItems.map((item, idx) => (
+              <div key={idx} className="ufv-info-card">
+                <div className="ufv-ext-pill">{item.kind}</div>
+                <h3><HighlightText text={item.title} query={query} matchExact={matchExact} useRegex={useRegex} /></h3>
+                {item.start && <div className="ufv-kv"><span>{t('email.start')}</span><span>{item.start}</span></div>}
+                {item.end && <div className="ufv-kv"><span>{t('email.end')}</span><span>{item.end}</span></div>}
+                {item.location && <div className="ufv-kv"><span>{t('email.location')}</span><span><HighlightText text={item.location} query={query} matchExact={matchExact} useRegex={useRegex} /></span></div>}
+                {item.email && <div className="ufv-kv"><span>{t('email.email')}</span><span><HighlightText text={item.email} query={query} matchExact={matchExact} useRegex={useRegex} /></span></div>}
+                {item.phone && <div className="ufv-kv"><span>{t('email.phone')}</span><span><HighlightText text={item.phone} query={query} matchExact={matchExact} useRegex={useRegex} /></span></div>}
+                {item.organization && <div className="ufv-kv"><span>{t('email.org')}</span><span><HighlightText text={item.organization} query={query} matchExact={matchExact} useRegex={useRegex} /></span></div>}
+                {item.description && <p className="ufv-meta-muted"><HighlightText text={item.description} query={query} matchExact={matchExact} useRegex={useRegex} /></p>}
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     );
@@ -140,7 +142,7 @@ export default function EmailViewer({ payload }: Props) {
   const activeTotal = view === 'html' && safeHtml ? htmlMatchCount : plainMatchCount;
 
   return (
-    <div className="ufv-doc-container">
+    <div className="ufv-sheet-root">
       <div className="ufv-email-header">
         <h2>{payload.subject}</h2>
         <div className="ufv-kv"><span>{t('email.from')}</span><span>{payload.from || '—'}</span></div>
@@ -244,19 +246,21 @@ export default function EmailViewer({ payload }: Props) {
         />
       </div>
 
-      {view === 'html' && safeHtml ? (
-        <article ref={htmlArticleRef} className="ufv-doc-page" dangerouslySetInnerHTML={{ __html: safeHtml }} />
-      ) : (
-        <pre className="ufv-doc-page ufv-code-pre">
-          <HighlightText
-            text={payload.plainText}
-            query={query}
-            matchExact={matchExact}
-            useRegex={useRegex}
-            activeMatchIndex={activeTotal > 0 ? activeMatch % activeTotal : -1}
-          />
-        </pre>
-      )}
+      <div className="ufv-scroll-body">
+        {view === 'html' && safeHtml ? (
+          <article ref={htmlArticleRef} className="ufv-doc-page" dangerouslySetInnerHTML={{ __html: safeHtml }} />
+        ) : (
+          <pre className="ufv-doc-page ufv-code-pre">
+            <HighlightText
+              text={payload.plainText}
+              query={query}
+              matchExact={matchExact}
+              useRegex={useRegex}
+              activeMatchIndex={activeTotal > 0 ? activeMatch % activeTotal : -1}
+            />
+          </pre>
+        )}
+      </div>
     </div>
   );
 }

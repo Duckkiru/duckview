@@ -221,7 +221,7 @@ export default function HexViewer({ payload, canEdit }: Props) {
   }, [bytes, chunk.offset, selectedLocalIdx]);
 
   return (
-    <div className="ufv-shell">
+    <div className="ufv-sheet-root">
       <div className="ufv-sheet-bar">
         <button className={`ufv-btn ${tab === 'hex' ? 'ufv-btn-active' : ''}`} onClick={() => setTab('hex')}>
           {t('hex.tabHex')}

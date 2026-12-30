@@ -372,14 +372,14 @@ body,
   box-shadow: var(--ufv-shadow-sm);
 }
 
-/* Modern crisp buttons */
+/* Modern crisp buttons — uniform 26px height across all toolbars */
 .ufv-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 28px;
-  padding: 0 12px;
+  height: 26px;
+  padding: 0 11px;
   background: var(--ufv-control-bg);
   color: var(--ufv-fg);
   border: 1px solid var(--ufv-control-border);
@@ -498,12 +498,12 @@ body,
 
 .ufv-select,
 .ufv-input {
-  height: 28px;
+  height: 26px;
   background: var(--ufv-input-bg);
   color: var(--ufv-fg);
   border: 1px solid var(--ufv-control-border);
   border-radius: var(--ufv-radius-pill);
-  padding: 0 12px;
+  padding: 0 10px;
   font-family: var(--ufv-font);
   font-size: 12px;
   outline: none;
@@ -585,16 +585,23 @@ body,
   border-radius: var(--ufv-radius-md);
 }
 
-/* Generic sub-toolbar */
+/* Generic sub-toolbar — symmetrical 6px top/bottom & 12px horizontal alignment */
 .ufv-sheet-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
+  min-height: 38px;
+  padding: 6px 12px;
   background: var(--ufv-surface);
   border-bottom: 1px solid var(--ufv-border);
   flex-shrink: 0;
+}
+
+.ufv-scroll-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
 /* Spreadsheet — Excel / Sheets grade layout */
@@ -1140,18 +1147,48 @@ body,
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .ufv-searchbar-compact {
   display: flex;
   width: 100%;
-  padding: 6px 8px 2px;
+  padding: 6px 8px 4px;
+}
+
+.ufv-unified-searchbox {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: clamp(150px, 24vw, 250px);
+  height: 26px;
+  padding: 0 4px 0 8px;
+  background: var(--ufv-input-bg);
+  border: 1px solid var(--ufv-control-border);
+  border-radius: var(--ufv-radius-sm);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ufv-unified-searchbox:focus-within {
+  border-color: var(--ufv-accent);
+  box-shadow: 0 0 0 2px var(--ufv-active-tint);
+}
+
+.ufv-unified-searchbox-full {
+  width: 100%;
+  flex: 1;
+  min-width: 0;
+}
+
+.ufv-nav-seg .ufv-seg-btn {
+  padding: 0 7px;
+  height: 20px;
 }
 
 .ufv-search-input-full {
   width: 100%;
-  height: 28px;
+  height: 26px;
   padding-right: 26px;
   font-size: 11.5px;
 }
@@ -1390,8 +1427,9 @@ body,
 /* Word */
 .ufv-doc-page {
   max-width: 820px;
-  margin: 20px auto;
-  padding: 36px 44px;
+  width: calc(100% - 24px);
+  margin: 14px auto;
+  padding: clamp(18px, 4vw, 36px) clamp(18px, 5vw, 44px);
   background: var(--ufv-surface-elevated);
   border: 1px solid var(--ufv-border);
   border-radius: var(--ufv-radius-lg);
@@ -1434,15 +1472,26 @@ body,
 /* Presentation */
 .ufv-pres-layout {
   display: grid;
-  grid-template-columns: 232px 1fr;
+  grid-template-columns: clamp(175px, 28%, 232px) minmax(0, 1fr);
   height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ufv-pres-sidebar {
   border-right: 1px solid var(--ufv-border);
-  overflow-y: auto;
-  padding: 10px;
+  overflow: hidden;
   background: var(--ufv-surface);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ufv-pres-sidebar-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1472,16 +1521,17 @@ body,
 }
 
 .ufv-slide-stage {
-  padding: 20px 28px;
+  padding: clamp(14px, 3vw, 22px) clamp(14px, 3.5vw, 28px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
+  min-width: 0;
 }
 
 .ufv-slide-card {
   max-width: 920px;
-  padding: 36px 44px;
+  padding: clamp(18px, 4vw, 36px) clamp(18px, 4.5vw, 44px);
   background: var(--ufv-surface-elevated);
   border: 1px solid var(--ufv-border);
   border-radius: var(--ufv-radius-lg);
@@ -1517,7 +1567,11 @@ body,
 .ufv-pdf-canvas-wrap {
   display: flex;
   justify-content: center;
-  padding: 20px;
+  align-items: flex-start;
+  padding: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
 .ufv-pdf-canvas {
@@ -1548,27 +1602,41 @@ body,
   background: transparent;
 }
 
-/* Archive */
+/* Archive & XAPK Split */
 .ufv-split {
   display: grid;
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: clamp(200px, 34%, 300px) minmax(0, 1fr);
+  flex: 1;
   height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ufv-list-pane {
   border-right: 1px solid var(--ufv-border);
-  overflow: auto;
-  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   background: var(--ufv-surface);
+}
+
+.ufv-list-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px;
 }
 
 .ufv-entry-btn {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 6px;
   width: 100%;
   text-align: left;
-  padding: 7px 10px;
+  padding: 6px 9px;
   border: 1px solid transparent;
   border-radius: var(--ufv-radius-md);
   background: transparent;
@@ -1579,14 +1647,31 @@ body,
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 
+.ufv-entry-btn > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ufv-entry-btn:hover {
   background: var(--ufv-hover);
   border-color: var(--ufv-ghost-border);
 }
 
 .ufv-preview-pane {
-  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ufv-preview-scroll {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
+  padding: 12px 14px;
 }
 
 /* Text & Hex */
@@ -1602,8 +1687,10 @@ body,
 
 .ufv-hex-layout {
   display: grid;
-  grid-template-columns: 1fr 270px;
-  height: calc(100% - 39px);
+  grid-template-columns: minmax(0, 1fr) clamp(200px, 30%, 260px);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ufv-hex-dump {
@@ -1703,14 +1790,17 @@ body,
 }
 
 .ufv-textarea-full {
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  height: calc(100vh - 100px);
   background: var(--ufv-bg);
   color: var(--ufv-fg);
   border: none;
-  padding: 14px 18px;
+  padding: 12px 14px;
   font-family: var(--ufv-mono);
   font-size: 12px;
+  line-height: 1.55;
+  resize: none;
   outline: none;
 }
 
@@ -1792,15 +1882,24 @@ body,
 /* Split inspector layout (Media / Font) */
 .ufv-split-right {
   display: grid;
-  grid-template-columns: 1fr 270px;
+  grid-template-columns: minmax(0, 1fr) clamp(190px, 30%, 260px);
   height: 100%;
+  min-height: 0;
   overflow: hidden;
 }
 
 .ufv-media-stage {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
+}
+
+.ufv-media-stage .ufv-svg-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
 .ufv-media-img {
@@ -1863,9 +1962,9 @@ body,
 
 .ufv-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-  gap: 14px;
-  padding: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: 12px;
+  padding: 12px;
 }
 
 .ufv-info-card {
@@ -2215,8 +2314,9 @@ body,
 
 .ufv-db-shell {
   display: grid;
-  grid-template-columns: 248px 1fr;
+  grid-template-columns: clamp(180px, 28%, 244px) minmax(0, 1fr);
   height: 100%;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -2225,7 +2325,9 @@ body,
   flex-direction: column;
   border-right: 1px solid var(--ufv-border);
   background: var(--ufv-surface);
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .ufv-db-sidebar-head {
@@ -2233,7 +2335,8 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 10px;
+  height: 38px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--ufv-border);
   flex-shrink: 0;
 }
@@ -2342,7 +2445,7 @@ body,
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 42px;
+  height: 38px;
   padding: 0 12px;
   background: var(--ufv-surface);
   border-bottom: 1px solid var(--ufv-border);
@@ -2351,8 +2454,8 @@ body,
 }
 
 .ufv-db-tab {
-  height: 28px;
-  padding: 0 13px;
+  height: 26px;
+  padding: 0 12px;
   border: 1px solid var(--ufv-ghost-border);
   border-radius: var(--ufv-radius-pill);
   background: var(--ufv-ghost-bg);
@@ -2458,7 +2561,7 @@ body,
   width: 100%;
   border: 1px solid var(--ufv-border);
   border-radius: var(--ufv-radius-md);
-  overflow: hidden;
+  overflow-x: auto;
 }
 
 .ufv-db-badges {
@@ -2867,12 +2970,26 @@ body,
 .ufv-zoom-375 { transform: scale(3.75); }
 .ufv-zoom-400 { transform: scale(4); }
 
-@media (max-width: 780px) {
-  .ufv-toolbar {
-    height: auto;
-    min-height: 38px;
-    padding: 4px 8px;
-    flex-wrap: wrap;
-    row-gap: 4px;
+/* Responsive stacking on very narrow split-panes while preserving exact 12px edge alignment */
+@media (max-width: 600px) {
+  .ufv-split,
+  .ufv-split-right,
+  .ufv-db-shell,
+  .ufv-pres-layout,
+  .ufv-hex-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(140px, 34%) minmax(0, 1fr);
+  }
+
+  .ufv-list-pane,
+  .ufv-db-sidebar,
+  .ufv-pres-sidebar {
+    border-right: none;
+    border-bottom: 1px solid var(--ufv-border);
+  }
+
+  .ufv-hex-inspector {
+    border-left: none;
+    border-top: 1px solid var(--ufv-border);
   }
 }

@@ -73,38 +73,40 @@ export default function FontViewer({ payload }: Props) {
           />
         </div>
 
-        {error && <div className="ufv-error-box">{t('font.loadError', { err: error })}</div>}
+        <div className="ufv-preview-scroll">
+          {error && <div className="ufv-error-box">{t('font.loadError', { err: error })}</div>}
 
-        <div className={`ufv-font-samples ${loaded ? 'ufv-font-loaded' : ''}`}>
-          {[14, 18, 24, 32, 48].map((sz) => (
-            <div key={sz} className="ufv-font-row">
-              <span className="ufv-meta-muted">{sz}px</span>
-              <span className={`ufv-font-sz-${sz}`}>{sampleText}</span>
-            </div>
-          ))}
-        </div>
-
-        {payload.glyphs.length > 0 && (
-          <div className="ufv-glyph-section">
-            <div className="ufv-db-section-head">
-              <h4>{t('font.glyphHeading', { count: filteredGlyphs.length })}</h4>
-              <SearchBar
-                bindCtrlF
-                query={glyphQuery}
-                onQueryChange={setGlyphQuery}
-                placeholder={t('search.fontGlyphPlaceholder')}
-                matchCount={glyphQuery.trim() ? filteredGlyphs.length : undefined}
-              />
-            </div>
-            <div className={`ufv-glyph-grid ${loaded ? 'ufv-font-loaded' : ''}`}>
-              {filteredGlyphs.map((ch, idx) => (
-                <div key={idx} className="ufv-glyph-cell" title={`U+${ch.codePointAt(0)?.toString(16).toUpperCase()}`}>
-                  {ch}
-                </div>
-              ))}
-            </div>
+          <div className={`ufv-font-samples ${loaded ? 'ufv-font-loaded' : ''}`}>
+            {[14, 18, 24, 32, 48].map((sz) => (
+              <div key={sz} className="ufv-font-row">
+                <span className="ufv-meta-muted">{sz}px</span>
+                <span className={`ufv-font-sz-${sz}`}>{sampleText}</span>
+              </div>
+            ))}
           </div>
-        )}
+
+          {payload.glyphs.length > 0 && (
+            <div className="ufv-glyph-section">
+              <div className="ufv-db-section-head">
+                <h4>{t('font.glyphHeading', { count: filteredGlyphs.length })}</h4>
+                <SearchBar
+                  bindCtrlF
+                  query={glyphQuery}
+                  onQueryChange={setGlyphQuery}
+                  placeholder={t('search.fontGlyphPlaceholder')}
+                  matchCount={glyphQuery.trim() ? filteredGlyphs.length : undefined}
+                />
+              </div>
+              <div className={`ufv-glyph-grid ${loaded ? 'ufv-font-loaded' : ''}`}>
+                {filteredGlyphs.map((ch, idx) => (
+                  <div key={idx} className="ufv-glyph-cell" title={`U+${ch.codePointAt(0)?.toString(16).toUpperCase()}`}>
+                    {ch}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </main>
 
       <aside className="ufv-hex-inspector">

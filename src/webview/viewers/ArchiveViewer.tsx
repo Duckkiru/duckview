@@ -128,29 +128,35 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
           </button>
         </div>
 
-        {entries.map((entry) => (
-          <button
-            key={entry.path}
-            className={`ufv-entry-btn ${selectedPath === entry.path ? 'ufv-btn-active' : ''}`}
-            disabled={entry.isDirectory}
-            onClick={() => openEntry(entry.path)}
-          >
-            <span>
-              {entry.isEncrypted ? '🔒 ' : ''}
-              <HighlightText text={entry.path} query={filter} matchExact={filterExact} useRegex={filterRegex} />
-            </span>
-            <span className="ufv-badge">
-              {entry.isEncrypted && entry.encryptionMethod && entry.encryptionMethod !== 'none'
-                ? `${entry.encryptionMethod.toUpperCase()} · `
-                : ''}
-              {formatBytes(entry.uncompressedSize)}
-            </span>
-          </button>
-        ))}
+        <div className="ufv-list-scroll">
+          {entries.map((entry) => (
+            <button
+              key={entry.path}
+              className={`ufv-entry-btn ${selectedPath === entry.path ? 'ufv-btn-active' : ''}`}
+              disabled={entry.isDirectory}
+              onClick={() => openEntry(entry.path)}
+            >
+              <span>
+                {entry.isEncrypted ? '🔒 ' : ''}
+                <HighlightText text={entry.path} query={filter} matchExact={filterExact} useRegex={filterRegex} />
+              </span>
+              <span className="ufv-badge">
+                {entry.isEncrypted && entry.encryptionMethod && entry.encryptionMethod !== 'none'
+                  ? `${entry.encryptionMethod.toUpperCase()} · `
+                  : ''}
+                {formatBytes(entry.uncompressedSize)}
+              </span>
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="ufv-preview-pane">
-        {!selectedPath && <p className="ufv-meta-muted">{t('archive.selectPrompt')}</p>}
+        {!selectedPath && (
+          <div className="ufv-preview-scroll">
+            <p className="ufv-meta-muted">{t('archive.selectPrompt')}</p>
+          </div>
+        )}
         {selectedPath && (
           <div className="ufv-sheet-bar">
             <strong>{selectedPath}</strong>
@@ -203,55 +209,63 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
             )}
           </div>
         )}
-        {selectedPath && !preview && <p className="ufv-meta-muted">{t('archive.opening', { path: selectedPath })}</p>}
+        {selectedPath && !preview && (
+          <div className="ufv-preview-scroll">
+            <p className="ufv-meta-muted">{t('archive.opening', { path: selectedPath })}</p>
+          </div>
+        )}
 
         {preview?.passwordRequired && (
-          <div className="ufv-info-card ufv-pw-card">
-            <h4>{t('archive.pwHeading')}</h4>
-            <p className="ufv-meta-muted">{t('archive.pwNote')}</p>
-            {preview.wrongPassword && (
-              <div className="ufv-error-box">{t('archive.pwWrong')}</div>
-            )}
-            <form className="ufv-pw-form" onSubmit={handlePasswordSubmit}>
-              <input
-                type="password"
-                className="ufv-input ufv-formula-input"
-                autoFocus
-                placeholder={t('archive.pwPlaceholder')}
-                value={passwordInput}
-                onChange={(e) => setPasswordInput(e.target.value)}
-              />
-              <button type="submit" className="ufv-btn ufv-btn-primary">
-                {t('archive.pwSubmit')}
-              </button>
-            </form>
+          <div className="ufv-preview-scroll">
+            <div className="ufv-info-card ufv-pw-card">
+              <h4>{t('archive.pwHeading')}</h4>
+              <p className="ufv-meta-muted">{t('archive.pwNote')}</p>
+              {preview.wrongPassword && (
+                <div className="ufv-error-box">{t('archive.pwWrong')}</div>
+              )}
+              <form className="ufv-pw-form" onSubmit={handlePasswordSubmit}>
+                <input
+                  type="password"
+                  className="ufv-input ufv-formula-input"
+                  autoFocus
+                  placeholder={t('archive.pwPlaceholder')}
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                />
+                <button type="submit" className="ufv-btn ufv-btn-primary">
+                  {t('archive.pwSubmit')}
+                </button>
+              </form>
+            </div>
           </div>
         )}
 
         {preview && !preview.passwordRequired && (
-          <div>
-            {preview.contentType === 'image' ? (
+          preview.contentType === 'image' ? (
+            <div className="ufv-preview-scroll">
               <img className="ufv-svg-img" src={preview.content} alt={preview.entryPath} />
-            ) : (
-              <>
-                <div className="ufv-sheet-bar">
-                  <SearchBar
-                    query={previewQuery}
-                    onQueryChange={setPreviewQuery}
-                    placeholder={t('search.previewPlaceholder')}
-                    matchCount={previewSearch ? previewSearch.matchingLineIndices.length : undefined}
-                    trailing={
-                      <button
-                        type="button"
-                        className={`ufv-btn ufv-btn-ghost ${previewFilterLines ? 'ufv-btn-active' : ''}`}
-                        title={t('search.filterLinesTitle')}
-                        onClick={() => setPreviewFilterLines((v) => !v)}
-                      >
-                        {t('search.filterLinesBtn')}
-                      </button>
-                    }
-                  />
-                </div>
+            </div>
+          ) : (
+            <>
+              <div className="ufv-sheet-bar">
+                <SearchBar
+                  query={previewQuery}
+                  onQueryChange={setPreviewQuery}
+                  placeholder={t('search.previewPlaceholder')}
+                  matchCount={previewSearch ? previewSearch.matchingLineIndices.length : undefined}
+                  trailing={
+                    <button
+                      type="button"
+                      className={`ufv-btn ufv-btn-ghost ${previewFilterLines ? 'ufv-btn-active' : ''}`}
+                      title={t('search.filterLinesTitle')}
+                      onClick={() => setPreviewFilterLines((v) => !v)}
+                    >
+                      {t('search.filterLinesBtn')}
+                    </button>
+                  }
+                />
+              </div>
+              <div className="ufv-preview-scroll">
                 {previewSearch ? (
                   <div className="ufv-line-list">
                     {(previewFilterLines
@@ -269,9 +283,9 @@ export default function ArchiveViewer({ payload, canEdit }: Props) {
                 ) : (
                   <pre className="ufv-code-pre">{preview.content}</pre>
                 )}
-              </>
-            )}
-          </div>
+              </div>
+            </>
+          )
         )}
       </div>
     </div>

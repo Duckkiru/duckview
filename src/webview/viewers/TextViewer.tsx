@@ -50,7 +50,7 @@ export default function TextViewer({ payload, canEdit }: Props) {
   }, [activeLineIndex, query]);
 
   return (
-    <div>
+    <div className="ufv-sheet-root">
       <div className="ufv-sheet-bar">
         <span className="ufv-badge">{t('text.linesBadge', { count: payload.lineCount })}</span>
         <label>
@@ -138,36 +138,40 @@ export default function TextViewer({ payload, canEdit }: Props) {
           }}
         />
       ) : query.trim() ? (
-        <div className="ufv-line-list">
-          {(filterLines ? search.matchingLineIndices : search.lines.map((_, idx) => idx)).map((lineIdx) => {
-            const isActive = lineIdx === activeLineIndex;
-            return (
-              <div
-                key={lineIdx}
-                ref={isActive ? activeLineRef : undefined}
-                className="ufv-line-row"
-              >
-                <span className="ufv-line-num">{lineIdx + 1}</span>
-                <span className="ufv-line-text">
-                  <HighlightText
-                    text={search.lines[lineIdx]}
-                    query={query}
-                    matchExact={matchExact}
-                    useRegex={useRegex}
-                    activeMatchIndex={isActive ? 0 : -1}
-                  />
-                </span>
+        <div className="ufv-scroll-body">
+          <div className="ufv-line-list">
+            {(filterLines ? search.matchingLineIndices : search.lines.map((_, idx) => idx)).map((lineIdx) => {
+              const isActive = lineIdx === activeLineIndex;
+              return (
+                <div
+                  key={lineIdx}
+                  ref={isActive ? activeLineRef : undefined}
+                  className="ufv-line-row"
+                >
+                  <span className="ufv-line-num">{lineIdx + 1}</span>
+                  <span className="ufv-line-text">
+                    <HighlightText
+                      text={search.lines[lineIdx]}
+                      query={query}
+                      matchExact={matchExact}
+                      useRegex={useRegex}
+                      activeMatchIndex={isActive ? 0 : -1}
+                    />
+                  </span>
+                </div>
+              );
+            })}
+            {search.matchingLineIndices.length === 0 && (
+              <div className="ufv-center-state">
+                <span>{t('sheet.filterNoMatches', { query: query.trim() })}</span>
               </div>
-            );
-          })}
-          {search.matchingLineIndices.length === 0 && (
-            <div className="ufv-center-state">
-              <span>{t('sheet.filterNoMatches', { query: query.trim() })}</span>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       ) : (
-        <pre className="ufv-code-pre">{draft}</pre>
+        <div className="ufv-scroll-body">
+          <pre className="ufv-code-pre">{draft}</pre>
+        </div>
       )}
     </div>
   );

@@ -221,25 +221,27 @@ export default function PresentationViewer({ payload, canEdit }: Props) {
             setSelected(matchedSlideIndices[next]);
           }}
         />
-        <p className="ufv-badge">{t('pres.slidesCount', { count: slides.length })}</p>
-        {slides.map((s, idx) => {
-          if (searchQuery.trim() && !searchError && !matchedSlideSet.has(idx)) return null;
-          return (
-            <button
-              key={`${s.index}-${idx}`}
-              className={`ufv-slide-thumb ${idx === selected ? 'ufv-slide-thumb-active' : ''}`}
-              onClick={() => setSelected(idx)}
-            >
-              <strong>#{s.index}</strong>{' '}
-              <HighlightText
-                text={s.title.slice(0, 48)}
-                query={searchQuery}
-                matchExact={searchExact}
-                useRegex={searchRegex}
-              />
-            </button>
-          );
-        })}
+        <div className="ufv-pres-sidebar-list">
+          <p className="ufv-badge">{t('pres.slidesCount', { count: slides.length })}</p>
+          {slides.map((s, idx) => {
+            if (searchQuery.trim() && !searchError && !matchedSlideSet.has(idx)) return null;
+            return (
+              <button
+                key={`${s.index}-${idx}`}
+                className={`ufv-slide-thumb ${idx === selected ? 'ufv-slide-thumb-active' : ''}`}
+                onClick={() => setSelected(idx)}
+              >
+                <strong>#{s.index}</strong>{' '}
+                <HighlightText
+                  text={s.title.slice(0, 48)}
+                  query={searchQuery}
+                  matchExact={searchExact}
+                  useRegex={searchRegex}
+                />
+              </button>
+            );
+          })}
+        </div>
       </aside>
 
       <main className="ufv-slide-stage">

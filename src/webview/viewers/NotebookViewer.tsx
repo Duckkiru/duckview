@@ -47,7 +47,7 @@ export default function NotebookViewer({ payload }: Props) {
   );
 
   return (
-    <div className="ufv-doc-container">
+    <div className="ufv-sheet-root">
       <div className="ufv-sheet-bar">
         <span className="ufv-badge">{t('nb.kernelBadge', { kernel: payload.kernel })}</span>
         <span className="ufv-meta-muted">{t('nb.cellsCount', { count: payload.cells.length })}</span>
@@ -76,7 +76,8 @@ export default function NotebookViewer({ payload }: Props) {
         />
       </div>
 
-      <div className="ufv-nb-list">
+      <div className="ufv-scroll-body">
+        <div className="ufv-nb-list">
         {visibleCells.map(({ cell, idx }) => (
           <div key={idx} className={`ufv-nb-cell ufv-nb-${cell.cellType}`}>
             <div className="ufv-nb-gutter">
@@ -124,6 +125,7 @@ export default function NotebookViewer({ payload }: Props) {
             </div>
           </div>
         ))}
+        </div>
       </div>
     </div>
   );

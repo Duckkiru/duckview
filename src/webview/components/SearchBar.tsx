@@ -69,10 +69,10 @@ export function SearchBar({
     <div className={`ufv-searchbar ${compact ? 'ufv-searchbar-compact' : ''}`}>
       {leading}
 
-      <div className={`ufv-search-wrap ${compact ? 'ufv-grow' : ''}`}>
+      <div className={`ufv-unified-searchbox ${compact ? 'ufv-unified-searchbox-full' : ''}`}>
         <input
           ref={inputRef}
-          className={`ufv-input ${compact ? 'ufv-search-input-full' : 'ufv-search-input'}`}
+          className="ufv-searchbox-input"
           value={query}
           placeholder={placeholder ?? t('search.placeholder')}
           title={t('search.smartHelpTitle')}
@@ -92,36 +92,34 @@ export function SearchBar({
         {query && (
           <button
             type="button"
-            className="ufv-search-clear"
+            className="ufv-searchbox-btn"
             title={t('sheet.filterClearTitle')}
             onClick={() => onQueryChange('')}
           >
             ✕
           </button>
         )}
+        {onToggleExact && (
+          <button
+            type="button"
+            className={`ufv-searchbox-btn ${matchExact ? 'ufv-searchbox-btn-active' : ''}`}
+            title={t('sheet.filterExactTitle')}
+            onClick={onToggleExact}
+          >
+            Aa
+          </button>
+        )}
+        {onToggleRegex && (
+          <button
+            type="button"
+            className={`ufv-searchbox-btn ${useRegex ? 'ufv-searchbox-btn-active' : ''}`}
+            title={t('sheet.filterRegexTitle')}
+            onClick={onToggleRegex}
+          >
+            .*
+          </button>
+        )}
       </div>
-
-      {onToggleExact && (
-        <button
-          type="button"
-          className={`ufv-btn ufv-btn-ghost ${matchExact ? 'ufv-btn-active' : ''}`}
-          title={t('sheet.filterExactTitle')}
-          onClick={onToggleExact}
-        >
-          Aa
-        </button>
-      )}
-
-      {onToggleRegex && (
-        <button
-          type="button"
-          className={`ufv-btn ufv-btn-ghost ${useRegex ? 'ufv-btn-active' : ''}`}
-          title={t('sheet.filterRegexTitle')}
-          onClick={onToggleRegex}
-        >
-          .*
-        </button>
-      )}
 
       {hasQuery && error && <span className="ufv-field-error">⚠ {error}</span>}
 
@@ -134,10 +132,10 @@ export function SearchBar({
       )}
 
       {hasQuery && !error && onPrev && onNext && (matchCount ?? 0) > 0 && (
-        <>
+        <div className="ufv-seg ufv-nav-seg">
           <button
             type="button"
-            className="ufv-btn ufv-btn-ghost"
+            className="ufv-seg-btn"
             title={t('search.prevMatchTitle')}
             onClick={onPrev}
           >
@@ -145,13 +143,13 @@ export function SearchBar({
           </button>
           <button
             type="button"
-            className="ufv-btn ufv-btn-ghost"
+            className="ufv-seg-btn"
             title={t('search.nextMatchTitle')}
             onClick={onNext}
           >
             ›
           </button>
-        </>
+        </div>
       )}
 
       {trailing}

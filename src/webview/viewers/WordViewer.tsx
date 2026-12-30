@@ -159,7 +159,7 @@ export default function WordViewer({ payload, canEdit }: Props) {
   const canShowLayout = Boolean(payload.hasRawDocx || lazyDocxBase64);
 
   return (
-    <div>
+    <div className="ufv-sheet-root">
       <div className="ufv-sheet-bar">
         <div className="ufv-seg">
           <button
@@ -248,27 +248,29 @@ export default function WordViewer({ payload, canEdit }: Props) {
         </div>
       )}
 
-      {mode === 'clean' && (
-        <article ref={cleanArticleRef} className="ufv-doc-page" dangerouslySetInnerHTML={{ __html: draftHtml }} />
-      )}
+      <div className="ufv-scroll-body">
+        {mode === 'clean' && (
+          <article ref={cleanArticleRef} className="ufv-doc-page" dangerouslySetInnerHTML={{ __html: draftHtml }} />
+        )}
 
-      {mode === 'edit' && (
-        <div
-          ref={editorRef}
-          className="ufv-doc-page ufv-word-editable"
-          contentEditable={canEdit}
-          suppressContentEditableWarning
-          onInput={syncEditorToHost}
-        />
-      )}
+        {mode === 'edit' && (
+          <div
+            ref={editorRef}
+            className="ufv-doc-page ufv-word-editable"
+            contentEditable={canEdit}
+            suppressContentEditableWarning
+            onInput={syncEditorToHost}
+          />
+        )}
 
-      {mode === 'layout' && (
-        <div className="ufv-docx-layout-host">
-          {layoutLoading && <div className="ufv-center-state">{t('word.loadingLayout')}</div>}
-          {layoutError && <div className="ufv-error-box">{t('word.layoutError', { err: layoutError })}</div>}
-          <div ref={layoutHostRef} />
-        </div>
-      )}
+        {mode === 'layout' && (
+          <div className="ufv-docx-layout-host">
+            {layoutLoading && <div className="ufv-center-state">{t('word.loadingLayout')}</div>}
+            {layoutError && <div className="ufv-error-box">{t('word.layoutError', { err: layoutError })}</div>}
+            <div ref={layoutHostRef} />
+          </div>
+        )}
+      </div>
     </div>
   );
 }
