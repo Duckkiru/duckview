@@ -48,9 +48,10 @@
   --ufv-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.34);
   --ufv-font: "Inter", "Segoe UI", var(--vscode-font-family, system-ui, -apple-system, sans-serif);
   --ufv-mono: "JetBrains Mono", "Cascadia Code", var(--vscode-editor-font-family, Consolas, monospace);
-  --ufv-radius: 14px;
-  --ufv-radius-md: 14px;
-  --ufv-radius-lg: 18px;
+  --ufv-radius: 16px;
+  --ufv-radius-sm: 10px;
+  --ufv-radius-md: 16px;
+  --ufv-radius-lg: 22px;
   --ufv-radius-pill: 999px;
   color-scheme: light dark;
 }
@@ -183,7 +184,7 @@ body,
 
 ::-webkit-scrollbar-thumb {
   background: var(--ufv-border);
-  border-radius: 999px;
+  border-radius: var(--ufv-radius-pill);
   border: 2px solid transparent;
   background-clip: content-box;
 }
@@ -694,8 +695,8 @@ body,
 .ufv-hl {
   background: var(--ufv-warn-bg);
   color: var(--ufv-warn-fg);
-  border-radius: 5px;
-  padding: 0 2px;
+  border-radius: var(--ufv-radius-sm);
+  padding: 0 3px;
   font-weight: 600;
   box-shadow: inset 0 0 0 1px var(--ufv-warn-border);
 }
@@ -738,7 +739,7 @@ body,
   grid-template-columns: 52px 1fr;
   gap: 10px;
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--ufv-radius-sm);
 }
 
 .ufv-line-row:hover {
@@ -984,7 +985,7 @@ body,
 .ufv-doc-page img {
   max-width: 100%;
   height: auto;
-  border-radius: 12px;
+  border-radius: var(--ufv-radius-md);
 }
 
 .ufv-docx-layout-host {
@@ -1070,7 +1071,7 @@ body,
   max-width: 360px;
   max-height: 280px;
   border: 1px solid var(--ufv-border);
-  border-radius: 12px;
+  border-radius: var(--ufv-radius-md);
 }
 
 .ufv-notes-box {
@@ -1092,7 +1093,7 @@ body,
 
 .ufv-pdf-canvas {
   border: 1px solid var(--ufv-border);
-  border-radius: 12px;
+  border-radius: var(--ufv-radius-md);
   background: #ffffff;
   box-shadow: var(--ufv-shadow-md);
 }
@@ -1206,7 +1207,7 @@ body,
 .ufv-hex-byte {
   display: inline-block;
   padding: 0 3px;
-  border-radius: 6px;
+  border-radius: var(--ufv-radius-sm);
   cursor: pointer;
 }
 
@@ -1376,7 +1377,7 @@ body,
 .ufv-media-img {
   max-width: 90%;
   max-height: 76vh;
-  border-radius: 14px;
+  border-radius: var(--ufv-radius-md);
   transition: transform 0.15s ease;
 }
 
@@ -1527,7 +1528,7 @@ body,
 
 .ufv-nb-img {
   max-width: 100%;
-  border-radius: 12px;
+  border-radius: var(--ufv-radius-md);
   border: 1px solid var(--ufv-border);
 }
 
@@ -1565,7 +1566,7 @@ body,
   justify-content: center;
   height: 38px;
   border: 1px solid var(--ufv-control-border);
-  border-radius: 12px;
+  border-radius: var(--ufv-radius-md);
   background: var(--ufv-control-bg);
   font-size: 18px;
 }
@@ -1639,7 +1640,7 @@ body,
 .ufv-entropy-meter {
   width: 100%;
   height: 10px;
-  border-radius: 999px;
+  border-radius: var(--ufv-radius-pill);
   overflow: hidden;
   appearance: none;
   border: 1px solid var(--ufv-border);
