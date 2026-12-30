@@ -103,52 +103,26 @@ export class WorkerPool<TReq = unknown, TRes = unknown> {
 
   private spawnWorker(): Worker {
     this.activeWorkers++;
-    return new Worker(this.scriptPath, {
+    const worker = new Worker(this.scriptPath, {
       resourceLimits: this.resourceLimits,
     });
+    // Ensure a worker that dies while sitting in `idleWorkers` is evicted immediately
+    // instead of being handed to a future file open and stalling until timeout.
+    worker.on('exit', () => {
+      const idx = this.idleWorkers.indexOf(worker);
+      if (idx !== -1) {
+        this.idleWorkers.splice(idx, 1);
+        this.activeWorkers = Math.max(0, this.activeWorkers - 1);
+      }
+    });
+    return worker;
   }
 
   private executeOnWorker(worker: Worker, job: QueuedJob<TReq, TRes>): void {
     let settled = false;
     let timer: NodeJS.Timeout | null = null;
 
-    const cleanupListeners = () => {
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      worker.removeAllListeners('message');
-      worker.removeAllListeners('error');
-      worker.removeAllListeners('exit');
-      if (job.options.signal && onAbort) {
-        job.options.signal.removeEventListener('abort', onAbort);
-      }
-    };
-
-    const killAndFinish = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      cleanupListeners();
-      this.activeWorkers = Math.max(0, this.activeWorkers - 1);
-      worker.terminate().catch(() => {});
-      job.reject(err);
-      this.pump();
-    };
-
-    const onAbort = () => {
-      killAndFinish(new Error('Worker task cancelled by caller.'));
-    };
-
-    if (job.options.signal) {
-      job.options.signal.addEventListener('abort', onAbort, { once: true });
-    }
-
-    const timeoutMs = job.options.timeoutMs ?? 20_000;
-    timer = setTimeout(() => {
-      killAndFinish(new WorkerOomOrCrashError(false, `Worker timed out after ${timeoutMs} ms.`));
-    }, timeoutMs);
-
-    worker.once('message', (msg: { ok: boolean; result?: TRes; error?: string; errorName?: string }) => {
+    const onMessage = (msg: { ok: boolean; result?: TRes; error?: string; errorName?: string }) => {
       if (settled) return;
       settled = true;
       cleanupListeners();
@@ -168,18 +142,60 @@ export class WorkerPool<TReq = unknown, TRes = unknown> {
         job.reject(err);
       }
       this.pump();
-    });
+    };
 
-    worker.once('error', (err: Error & { code?: string }) => {
+    const onError = (err: Error & { code?: string }) => {
       const isOom = err.code === 'ERR_WORKER_OUT_OF_MEMORY' || /out of memory|heap/i.test(err.message);
       killAndFinish(new WorkerOomOrCrashError(isOom, `Worker failed (${err.code ?? 'error'}): ${err.message}`));
-    });
+    };
 
-    worker.once('exit', (code) => {
+    const onExit = (code: number) => {
       if (!settled) {
         killAndFinish(new WorkerOomOrCrashError(code !== 0, `Worker exited unexpectedly with code ${code}.`));
       }
-    });
+    };
+
+    const cleanupListeners = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      worker.off('message', onMessage);
+      worker.off('error', onError);
+      worker.off('exit', onExit);
+      if (job.options.signal && onAbort) {
+        job.options.signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    const killAndFinish = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      const idx = this.idleWorkers.indexOf(worker);
+      if (idx !== -1) this.idleWorkers.splice(idx, 1);
+      this.activeWorkers = Math.max(0, this.activeWorkers - 1);
+      worker.terminate().catch(() => {});
+      job.reject(err);
+      this.pump();
+    };
+
+    const onAbort = () => {
+      killAndFinish(new Error('Worker task cancelled by caller.'));
+    };
+
+    if (job.options.signal) {
+      job.options.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    const timeoutMs = job.options.timeoutMs ?? 20_000;
+    timer = setTimeout(() => {
+      killAndFinish(new WorkerOomOrCrashError(false, `Worker timed out after ${timeoutMs} ms.`));
+    }, timeoutMs);
+
+    worker.once('message', onMessage);
+    worker.once('error', onError);
+    worker.once('exit', onExit);
 
     worker.postMessage(job.payload);
   }

@@ -29,10 +29,12 @@ export function activate(context: vscode.ExtensionContext): void {
   sweepTimer.unref?.();
 
   siblingBus = new vscode.EventEmitter<SiblingSaveEvent>();
-  primaryProvider = new UniversalViewerProvider(context, false, siblingBus);
-  hexProvider = new UniversalViewerProvider(context, true, siblingBus);
+  const logChannel = vscode.window.createOutputChannel('DuckView');
+  primaryProvider = new UniversalViewerProvider(context, false, siblingBus, logChannel);
+  hexProvider = new UniversalViewerProvider(context, true, siblingBus, logChannel);
 
   context.subscriptions.push(
+    logChannel,
     siblingBus,
     vscode.window.registerCustomEditorProvider('universalViewer.editor', primaryProvider, {
       webviewOptions: { retainContextWhenHidden: false },

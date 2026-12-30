@@ -137,7 +137,7 @@ export default function App() {
     message: createI18nValue(document.documentElement.dataset.ufvLang === 'vi' ? 'vi' : 'en').t('app.initializing'),
   }));
   const [initStalled, setInitStalled] = useState(false);
-  const receivedHostMsgRef = useRef(false);
+  const settledInitRef = useRef(false);
   const [fileChanged, setFileChanged] = useState(false);
   const [siblingAlert, setSiblingAlert] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -184,10 +184,10 @@ export default function App() {
 
   useEffect(() => {
     const unsub = onHostMessage((msg) => {
-      receivedHostMsgRef.current = true;
-      setInitStalled(false);
       switch (msg.type) {
         case 'init':
+          settledInitRef.current = true;
+          setInitStalled(false);
           setMetadata(msg.metadata);
           setPayload(msg.payload);
           setEditMode(msg.metadata.editMode ?? 'view');
@@ -226,6 +226,10 @@ export default function App() {
           setSiblingAlert(msg.message);
           break;
         case 'status':
+          if (msg.state === 'error' || msg.state === 'blocked') {
+            settledInitRef.current = true;
+            setInitStalled(false);
+          }
           setStatus({
             state: msg.state,
             message: msg.message,
@@ -259,19 +263,20 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
 
     getVsCodeApi().postMessage({ type: 'ready' });
-    // Retry handshake automatically if Extension Host was restarting or webview bridge lagged
+    // Keep retrying `ready` until an actual `init` or terminal error/blocked arrives
+    // (never stop early on transient queued/loading pings if `init` got dropped during tab switch).
     let attempts = 0;
     const retryTimer = window.setInterval(() => {
-      if (receivedHostMsgRef.current) {
+      if (settledInitRef.current) {
         window.clearInterval(retryTimer);
         return;
       }
       attempts++;
       getVsCodeApi().postMessage({ type: 'ready' });
-      if (attempts >= 10) {
+      if (attempts >= 12) {
         setInitStalled(true);
       }
-      if (attempts >= 25) {
+      if (attempts >= 30) {
         window.clearInterval(retryTimer);
       }
     }, 350);

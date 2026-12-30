@@ -138,13 +138,16 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
   private readonly circuitBreaker: CircuitBreaker;
   private readonly workerPool: WorkerPool<WorkerRequest, unknown>;
   private readonly siblingSub: vscode.Disposable;
+  private readonly logChannel?: vscode.OutputChannel;
   private libreOfficePathCache: string | null | undefined = undefined;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly forceHexOnly = false,
     private readonly siblingBus?: vscode.EventEmitter<SiblingSaveEvent>,
+    logChannel?: vscode.OutputChannel,
   ) {
+    this.logChannel = logChannel;
     const cfg = vscode.workspace.getConfiguration('universalViewer');
     this.openQueue = new OpenQueue(cfg.get<number>('limits.maxConcurrentOpens', 8), 32);
     this.memoryBudget = new MemoryBudgetManager(cfg.get<number>('limits.totalMemoryBudgetMb', 1024));
@@ -167,6 +170,14 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
           }
         })
       : { dispose: () => {} };
+  }
+
+  private logDiag(msg: string): void {
+    try {
+      this.logChannel?.appendLine(`[${new Date().toISOString()}] ${msg}`);
+    } catch {
+      // Never throw from diagnostic logging
+    }
   }
 
   private getSessionsForUri(uri: vscode.Uri): SessionResources[] {
@@ -380,17 +391,31 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
 
     const cspKey = (k: ViewerKind) => JSON.stringify(getCspProfileForViewer(k));
 
-    const post = (msg: HostToWebviewMessage) => {
-      if (!session.disposed) {
-        if (msg.type === 'status') {
-          session.lastStatus = msg;
-        } else if (msg.type === 'init') {
-          session.lastMetadata = msg.metadata;
-          session.lastPayload = msg.payload;
-          session.lastStatus = undefined;
-        }
-        void webviewPanel.webview.postMessage(msg);
+    const post = (msg: HostToWebviewMessage, retryAttempt = 0) => {
+      if (session.disposed) return;
+      if (msg.type === 'status') {
+        session.lastStatus = msg;
+      } else if (msg.type === 'init') {
+        session.lastMetadata = msg.metadata;
+        session.lastPayload = msg.payload;
+        session.lastStatus = undefined;
       }
+      Promise.resolve(webviewPanel.webview.postMessage(msg)).then(
+        (delivered) => {
+          if (delivered === false && msg.type === 'init' && !session.disposed && retryAttempt < 5) {
+            const delayMs = [150, 300, 600, 1000, 1500][retryAttempt] ?? 1000;
+            this.logDiag(`postMessage(init) dropped for ${accessor.fileName} — retry #${retryAttempt + 1} in ${delayMs}ms`);
+            setTimeout(() => {
+              if (!session.disposed && session.lastPayload === msg.payload) {
+                post(msg, retryAttempt + 1);
+              }
+            }, delayMs);
+          }
+        },
+        (err) => {
+          this.logDiag(`postMessage(${msg.type}) rejected for ${accessor.fileName}: ${err instanceof Error ? err.message : String(err)}`);
+        },
+      );
     };
 
     const buildReplayPayload = (): ViewerPayload | undefined => {
@@ -578,7 +603,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         const isTrusted = vscode.workspace.isTrusted;
         const confirmBeforeEdit = cfg.get<boolean>('ui.confirmBeforeEdit', true);
 
-        if (this.libreOfficePathCache === undefined && isTrusted) {
+        if (targetKind === 'presentation' && this.libreOfficePathCache === undefined && isTrusted) {
           this.libreOfficePathCache = await detectExternalTool('libreoffice', {
             libreOfficePath: cfg.get<string>('tools.libreOfficePath', ''),
           });
@@ -986,6 +1011,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       }
       } catch (outerErr) {
         const message = outerErr instanceof Error ? outerErr.message : String(outerErr);
+        this.logDiag(`loadDocument error for ${accessor.fileName} (${targetKind}): ${message}`);
         post({
           type: 'status',
           state: 'error',
@@ -2169,6 +2195,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       await chunkedReader.close();
     });
 
+    this.logDiag(`resolveCustomEditor ${accessor.fileName} (csp=${activeCspKind}, session=${sessionId.slice(0, 8)})`);
     webviewPanel.webview.html = this.buildWebviewHtml(webviewPanel.webview, activeCspKind);
     // Proactively begin loading in parallel with webview boot so `ready` gets a 0ms replay
     void loadDocument();
