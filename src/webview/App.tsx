@@ -401,6 +401,8 @@ export default function App() {
               </div>
             )}
 
+            {isEditableViewer && metadata.availableViews.length > 1 && <span className="ufv-divider" />}
+
             {metadata.availableViews.length > 1 && (
               <div className="ufv-seg">
                 {metadata.availableViews.map((v) => (
@@ -430,13 +432,13 @@ export default function App() {
             <div className="ufv-menu-wrap" ref={topMenuRef}>
               <button
                 type="button"
-                className={`ufv-btn ufv-btn-ghost ${showTopMenu ? 'ufv-btn-active' : ''}`}
+                className={`ufv-btn ufv-btn-ghost ufv-icon-more ${showTopMenu ? 'ufv-btn-active' : ''}`}
                 title={t('app.moreMenuTitle')}
+                aria-label={t('app.moreMenuTitle')}
                 aria-expanded={showTopMenu}
                 onClick={() => setShowTopMenu((v) => !v)}
               >
-                <span>{locale.toUpperCase()}</span>
-                <span className="ufv-caret">▾</span>
+                ⋯
               </button>
 
               {showTopMenu && (

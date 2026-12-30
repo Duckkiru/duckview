@@ -33,7 +33,7 @@ interface Props {
   canEdit: boolean;
 }
 
-type OpenMenuId = 'edit' | 'data' | 'view' | null;
+type OpenMenuId = 'edit' | 'data' | 'view' | 'filterOpts' | null;
 
 const PAGE_SIZE = 200;
 
@@ -704,14 +704,14 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
 
   return (
     <div className="ufv-sheet-root">
-      {/* Row 1: Compact Google Sheets–style Menu Ribbon + Smart Filter */}
+      {/* Row 1: Compact Google Sheets–style Menu Bar + Unified Flexible Search Box */}
       <div className="ufv-sheet-ribbon" ref={ribbonRef}>
         <div className="ufv-ribbon-menus">
           {/* Edit menu */}
           <div className="ufv-menu-wrap">
             <button
               type="button"
-              className={`ufv-btn ufv-btn-ghost ${openMenu === 'edit' ? 'ufv-btn-active' : ''}`}
+              className={`ufv-menu-trigger ${openMenu === 'edit' ? 'ufv-menu-trigger-open' : ''}`}
               aria-expanded={openMenu === 'edit'}
               onClick={() => {
                 setOpenColMenu(null);
@@ -851,7 +851,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           <div className="ufv-menu-wrap">
             <button
               type="button"
-              className={`ufv-btn ufv-btn-ghost ${openMenu === 'data' ? 'ufv-btn-active' : ''}`}
+              className={`ufv-menu-trigger ${openMenu === 'data' ? 'ufv-menu-trigger-open' : ''}`}
               aria-expanded={openMenu === 'data'}
               onClick={() => {
                 setOpenColMenu(null);
@@ -948,7 +948,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           <div className="ufv-menu-wrap">
             <button
               type="button"
-              className={`ufv-btn ufv-btn-ghost ${openMenu === 'view' ? 'ufv-btn-active' : ''}`}
+              className={`ufv-menu-trigger ${openMenu === 'view' ? 'ufv-menu-trigger-open' : ''}`}
               aria-expanded={openMenu === 'view'}
               onClick={() => {
                 setOpenColMenu(null);
@@ -1001,69 +1001,63 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           </div>
         </div>
 
-        <span className="ufv-divider" />
-
-        {/* Smart Filter group */}
-        <div className="ufv-filter-group">
-          <select
-            className="ufv-select ufv-filter-col-select"
-            value={filterCol}
-            title={t('sheet.filterColSelectTitle')}
-            onChange={(e) => {
-              const nextCol = Number(e.target.value);
-              setFilterCol(nextCol);
-              if (query.trim()) {
-                triggerFilterNow(query, {
-                  columnIndex: nextCol >= 0 ? nextCol : undefined,
-                  keepHeader,
-                  matchExact,
-                  useRegex,
-                });
-              }
-            }}
-          >
-            <option value={-1}>{t('sheet.filterAllCols')}</option>
-            {columnOptions.map((opt) => (
-              <option key={opt.idx} value={opt.idx}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-
-          <div className="ufv-search-wrap">
-            <input
-              ref={filterInputRef}
-              className="ufv-input ufv-search-input"
-              placeholder={t('sheet.filterPlaceholder')}
-              title={t('sheet.filterHelpTitle')}
-              value={query}
-              onChange={(e) => handleFilterChange(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  clearFilter();
-                  tableWrapRef.current?.focus({ preventScroll: true });
-                } else if (e.key === 'Enter') {
-                  e.preventDefault();
-                  triggerFilterNow(query, currentFilterOptions, 0);
+        {/* Unified Flexible Smart Filter Box (never overflows narrow panes) */}
+        <div className="ufv-sheet-searchbox">
+          {filterCol >= 0 && (
+            <button
+              type="button"
+              className="ufv-col-chip"
+              title={t('sheet.filterColSelectTitle')}
+              onClick={() => {
+                setFilterCol(-1);
+                if (query.trim()) {
+                  triggerFilterNow(query, {
+                    columnIndex: undefined,
+                    keepHeader,
+                    matchExact,
+                    useRegex,
+                  });
                 }
               }}
-            />
-            {query && (
-              <button
-                type="button"
-                className="ufv-search-clear"
-                title={t('sheet.filterClearTitle')}
-                onClick={clearFilter}
-              >
-                ✕
-              </button>
-            )}
-          </div>
+            >
+              <span>{colIndexToLetter(filterCol)}</span>
+              <span>×</span>
+            </button>
+          )}
+
+          <input
+            ref={filterInputRef}
+            className="ufv-searchbox-input"
+            placeholder={t('sheet.filterPlaceholder')}
+            title={t('sheet.filterHelpTitle')}
+            value={query}
+            onChange={(e) => handleFilterChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                clearFilter();
+                tableWrapRef.current?.focus({ preventScroll: true });
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                triggerFilterNow(query, currentFilterOptions, 0);
+              }
+            }}
+          />
+
+          {query && (
+            <button
+              type="button"
+              className="ufv-searchbox-btn"
+              title={t('sheet.filterClearTitle')}
+              onClick={clearFilter}
+            >
+              ✕
+            </button>
+          )}
 
           <button
             type="button"
-            className={`ufv-btn ufv-btn-ghost ${matchExact ? 'ufv-btn-active' : ''}`}
+            className={`ufv-searchbox-btn ${matchExact ? 'ufv-searchbox-btn-active' : ''}`}
             title={t('sheet.filterExactTitle')}
             onClick={() => {
               const next = !matchExact;
@@ -1078,7 +1072,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
 
           <button
             type="button"
-            className={`ufv-btn ufv-btn-ghost ${useRegex ? 'ufv-btn-active' : ''}`}
+            className={`ufv-searchbox-btn ${useRegex ? 'ufv-searchbox-btn-active' : ''}`}
             title={t('sheet.filterRegexTitle')}
             onClick={() => {
               const next = !useRegex;
@@ -1090,6 +1084,70 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           >
             .*
           </button>
+
+          <div className="ufv-menu-wrap">
+            <button
+              type="button"
+              className={`ufv-searchbox-btn ${openMenu === 'filterOpts' || filterCol >= 0 ? 'ufv-searchbox-btn-active' : ''}`}
+              title={t('sheet.filterOptsTitle')}
+              aria-expanded={openMenu === 'filterOpts'}
+              onClick={() => {
+                setOpenColMenu(null);
+                setContextCell(null);
+                setOpenMenu((m) => (m === 'filterOpts' ? null : 'filterOpts'));
+              }}
+            >
+              ▾
+            </button>
+            {openMenu === 'filterOpts' && (
+              <div className="ufv-dropdown ufv-dropdown-right ufv-filter-popover">
+                <label className="ufv-filter-pop-field">
+                  <span className="ufv-dropdown-label">{t('sheet.filterColLabel')}</span>
+                  <select
+                    className="ufv-select ufv-filter-pop-select"
+                    value={filterCol}
+                    onChange={(e) => {
+                      const nextCol = Number(e.target.value);
+                      setFilterCol(nextCol);
+                      if (query.trim()) {
+                        triggerFilterNow(query, {
+                          columnIndex: nextCol >= 0 ? nextCol : undefined,
+                          keepHeader,
+                          matchExact,
+                          useRegex,
+                        });
+                      }
+                    }}
+                  >
+                    <option value={-1}>{t('sheet.filterAllCols')}</option>
+                    {columnOptions.map((opt) => (
+                      <option key={opt.idx} value={opt.idx}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="ufv-dropdown-check">
+                  <input
+                    type="checkbox"
+                    checked={keepHeader}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setKeepHeader(next);
+                      if (query.trim()) {
+                        triggerFilterNow(query, { ...currentFilterOptions, keepHeader: next });
+                      }
+                    }}
+                  />
+                  <span>{t('sheet.keepHeaderOpt')}</span>
+                </label>
+
+                <div className="ufv-dropdown-sep" />
+                <div className="ufv-filter-syntax-tip">{t('sheet.filterSyntaxHint')}</div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

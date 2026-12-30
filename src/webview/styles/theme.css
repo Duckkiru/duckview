@@ -610,14 +610,14 @@ body,
   flex-shrink: 0;
 }
 
-/* Google Sheets–style compact menu + filter ribbon */
+/* Google Sheets–style compact menu bar + unified search box */
 .ufv-sheet-ribbon {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  min-height: 38px;
-  padding: 5px 12px;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
   background: var(--ufv-surface);
   border-bottom: 1px solid var(--ufv-border);
   flex-shrink: 0;
@@ -629,8 +629,154 @@ body,
 .ufv-ribbon-menus {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-shrink: 0;
+}
+
+/* Quiet borderless Google Sheets / VS Code menu trigger */
+.ufv-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--ufv-radius-sm);
+  background: transparent;
+  color: var(--ufv-fg-secondary);
+  font-family: var(--ufv-font);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.ufv-menu-trigger:hover {
+  background: var(--ufv-hover);
+  color: var(--ufv-fg);
+}
+
+.ufv-menu-trigger-open {
+  background: var(--ufv-control-bg);
+  border-color: var(--ufv-control-border);
+  color: var(--ufv-fg);
+}
+
+.ufv-icon-more {
+  min-width: 28px;
+  padding: 0 7px;
+  font-size: 15px;
+  letter-spacing: 0.05em;
+}
+
+/* Unified flexible search box inside spreadsheet ribbon */
+.ufv-sheet-searchbox {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1 1 160px;
+  min-width: 130px;
+  max-width: 340px;
+  height: 26px;
+  padding: 0 4px 0 8px;
+  background: var(--ufv-input-bg);
+  border: 1px solid var(--ufv-control-border);
+  border-radius: var(--ufv-radius-sm);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ufv-sheet-searchbox:focus-within {
+  border-color: var(--ufv-accent);
+  box-shadow: 0 0 0 2px var(--ufv-active-tint);
+}
+
+.ufv-searchbox-input {
+  flex: 1 1 60px;
+  min-width: 48px;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ufv-fg);
+  font-family: var(--ufv-font);
+  font-size: 11.5px;
+}
+
+.ufv-searchbox-input::placeholder {
+  color: var(--ufv-placeholder);
+}
+
+.ufv-searchbox-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  min-width: 22px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ufv-muted);
+  font-family: var(--ufv-mono);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ufv-searchbox-btn:hover {
+  background: var(--ufv-hover);
+  color: var(--ufv-fg);
+}
+
+.ufv-searchbox-btn-active {
+  background: var(--ufv-active-tint);
+  border-color: var(--ufv-accent);
+  color: var(--ufv-fg);
+}
+
+.ufv-col-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--ufv-accent);
+  border-radius: 3px;
+  background: var(--ufv-active-tint);
+  color: var(--ufv-fg);
+  font-family: var(--ufv-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ufv-filter-popover {
+  min-width: 248px;
+  padding: 8px;
+  gap: 6px;
+}
+
+.ufv-filter-pop-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 4px;
+}
+
+.ufv-filter-pop-select {
+  width: 100%;
+  height: 28px;
+  font-size: 11.5px;
+}
+
+.ufv-filter-syntax-tip {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--ufv-muted);
+  padding: 2px 6px;
 }
 
 .ufv-menu-wrap {
