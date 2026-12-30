@@ -615,14 +615,19 @@ export default function App() {
             <div className={status.state === 'error' || status.state === 'blocked' ? 'ufv-error-box' : ''}>
               <strong>{status.message}</strong>
               {status.detail && <p>{status.detail}</p>}
+              {initStalled && !status.detail && (
+                <p className="ufv-meta-muted">{t('app.initStalledHint')}</p>
+              )}
             </div>
             <div className="ufv-actions-group">
               {initStalled && (
                 <button
+                  type="button"
                   className="ufv-btn ufv-btn-primary"
                   onClick={() => {
                     setInitStalled(false);
                     getVsCodeApi().postMessage({ type: 'ready' });
+                    getVsCodeApi().postMessage({ type: 'requestReload' });
                   }}
                 >
                   {t('app.reloadBtn')}

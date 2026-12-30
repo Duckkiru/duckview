@@ -2132,6 +2132,26 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
       }
     });
 
+    const viewStateSub = webviewPanel.onDidChangeViewState((e) => {
+      if (session.disposed || !e.webviewPanel.visible) return;
+      if (session.lastMetadata && session.lastPayload) {
+        const replayPayload = buildReplayPayload();
+        if (replayPayload) {
+          const refreshedMeta: FileMetadata = {
+            ...session.lastMetadata,
+            uiTheme: this.getUiTheme(),
+            uiLanguage: this.getUiLanguage(),
+            resolvedLocale: this.getResolvedLocale(),
+            editMode: session.editMode,
+          };
+          post({ type: 'init', metadata: refreshedMeta, payload: replayPayload });
+          if (session.dirty) post({ type: 'dirtyState', dirty: true });
+        }
+      } else if (!session.isLoading) {
+        void loadDocument();
+      }
+    });
+
     webviewPanel.onDidDispose(async () => {
       session.disposed = true;
       session.abortController.abort();
@@ -2142,6 +2162,7 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
         // Already torn down
       }
       msgSub.dispose();
+      viewStateSub.dispose();
       session.watcher?.dispose();
       session.openSlot?.release();
       await releaseSessionLeases();
@@ -2149,6 +2170,8 @@ export class UniversalViewerProvider implements vscode.CustomEditorProvider<Univ
     });
 
     webviewPanel.webview.html = this.buildWebviewHtml(webviewPanel.webview, activeCspKind);
+    // Proactively begin loading in parallel with webview boot so `ready` gets a 0ms replay
+    void loadDocument();
   }
 
   private async performSave(session: SessionResources, forceSaveAs: boolean): Promise<void> {

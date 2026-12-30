@@ -7,6 +7,7 @@ import type { ResolvedLocale } from '../core/protocol';
 const EN = {
   // App & top toolbar
   'app.initializing': 'Initializing DuckView…',
+  'app.initStalledHint': 'If you just updated DuckView, close & reopen this tab or run Ctrl+Shift+P → Developer: Reload Window.',
   'app.loadingViewer': 'Loading viewer module…',
   'app.readOnlyBadge': 'Read-Only',
   'app.editLockedDefault': 'Editing is locked in read-only mode.',
@@ -542,6 +543,7 @@ export type I18nKey = keyof typeof EN;
 const VI: Record<I18nKey, string> = {
   // App & top toolbar
   'app.initializing': 'Đang khởi tạo DuckView…',
+  'app.initStalledHint': 'Nếu vừa cập nhật DuckView, hãy đóng mở lại tab này hoặc nhấn Ctrl+Shift+P → Developer: Reload Window.',
   'app.loadingViewer': 'Đang nạp trình xem…',
   'app.readOnlyBadge': 'Chỉ đọc',
   'app.editLockedDefault': 'Chỉnh sửa đang bị khóa ở chế độ chỉ đọc.',
