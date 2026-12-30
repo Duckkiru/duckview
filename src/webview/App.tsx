@@ -148,10 +148,30 @@ export default function App() {
   const [showEditConfirm, setShowEditConfirm] = useState(false);
   const [showDirtyExitModal, setShowDirtyExitModal] = useState(false);
   const [editNotice, setEditNotice] = useState<string | null>(null);
+  const [showTopMenu, setShowTopMenu] = useState(false);
+  const topMenuRef = useRef<HTMLDivElement | null>(null);
   const [theme, setTheme] = useState<UiThemeMode>(() => {
     const attr = document.documentElement.dataset.ufvTheme;
     return attr === 'light' || attr === 'dark' ? attr : 'auto';
   });
+
+  useEffect(() => {
+    if (!showTopMenu) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (topMenuRef.current && !topMenuRef.current.contains(e.target as Node)) {
+        setShowTopMenu(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowTopMenu(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showTopMenu]);
 
   useEffect(() => {
     document.documentElement.dataset.ufvTheme = theme;
@@ -345,20 +365,24 @@ export default function App() {
     <div className="ufv-shell">
       {metadata && (
         <header className="ufv-toolbar">
-          <div className="ufv-file-group" title={`${metadata.fileName} · ${metadata.detectedMime}`}>
+          <div className="ufv-file-group" title={`${metadata.fileName} · ${formatSize(metadata.fileSize)} · ${metadata.detectedMime}`}>
             <span className={`ufv-ext-pill ufv-ext-${metadata.viewerKind}`}>{extLabel}</span>
             <span className="ufv-title">
               {dirty && <span className="ufv-dirty-dot">● </span>}
               {metadata.fileName}
             </span>
-            <span className="ufv-meta-muted">{formatSize(metadata.fileSize)}</span>
-            {metadata.encoding && <span className="ufv-meta-muted">· {metadata.encoding}</span>}
+            <span className="ufv-meta-muted ufv-hide-narrow">{formatSize(metadata.fileSize)}</span>
+            {metadata.encoding && <span className="ufv-meta-muted ufv-hide-narrow">· {metadata.encoding}</span>}
             {!metadata.isWorkspaceTrusted && (
               <span className="ufv-badge ufv-badge-warn">{t('app.readOnlyBadge')}</span>
             )}
+          </div>
+
+          <div className="ufv-actions-group">
             {isEditableViewer && (
               <div className="ufv-seg ufv-mode-seg" title={t('app.safeModeGroupTitle')}>
                 <button
+                  type="button"
                   className={`ufv-seg-btn ${editMode === 'view' ? 'ufv-seg-btn-active' : ''}`}
                   onClick={() => requestModeChange('view')}
                   title={t('app.viewModeTitle')}
@@ -366,6 +390,7 @@ export default function App() {
                   {t('app.viewModeBtn')}
                 </button>
                 <button
+                  type="button"
                   className={`ufv-seg-btn ${editMode === 'edit' ? 'ufv-seg-btn-edit-active' : ''}`}
                   onClick={() => requestModeChange('edit')}
                   disabled={editLocked}
@@ -375,13 +400,12 @@ export default function App() {
                 </button>
               </div>
             )}
-          </div>
 
-          <div className="ufv-actions-group">
             {metadata.availableViews.length > 1 && (
               <div className="ufv-seg">
                 {metadata.availableViews.map((v) => (
                   <button
+                    type="button"
                     key={v}
                     className={`ufv-seg-btn ${metadata.viewerKind === v ? 'ufv-seg-btn-active' : ''}`}
                     onClick={() => switchView(v)}
@@ -392,100 +416,146 @@ export default function App() {
               </div>
             )}
 
-            <div className="ufv-seg" title={t('app.themeGroupTitle')}>
-              <button
-                className={`ufv-seg-btn ${theme === 'auto' ? 'ufv-seg-btn-active' : ''}`}
-                onClick={() => changeTheme('auto')}
-                title={t('app.themeAutoTitle')}
-              >
-                ◐
-              </button>
-              <button
-                className={`ufv-seg-btn ${theme === 'light' ? 'ufv-seg-btn-active' : ''}`}
-                onClick={() => changeTheme('light')}
-                title={t('app.themeLightTitle')}
-              >
-                ☀
-              </button>
-              <button
-                className={`ufv-seg-btn ${theme === 'dark' ? 'ufv-seg-btn-active' : ''}`}
-                onClick={() => changeTheme('dark')}
-                title={t('app.themeDarkTitle')}
-              >
-                ☾
-              </button>
-            </div>
-
-            <div className="ufv-seg" title={t('app.langGroupTitle')}>
-              <button
-                className={`ufv-seg-btn ${locale === 'en' ? 'ufv-seg-btn-active' : ''}`}
-                onClick={() => changeLanguage('en')}
-                title={t('app.langEnTitle')}
-              >
-                EN
-              </button>
-              <button
-                className={`ufv-seg-btn ${locale === 'vi' ? 'ufv-seg-btn-active' : ''}`}
-                onClick={() => changeLanguage('vi')}
-                title={t('app.langViTitle')}
-              >
-                VI
-              </button>
-            </div>
-
-            {hasMarkdown && (
-              <>
-                <span className="ufv-divider" />
-                {hiddenCount > 0 && (
-                  <label className="ufv-badge ufv-badge-warn" title={t('app.hiddenToggleTitle')}>
-                    <input
-                      type="checkbox"
-                      checked={includeHiddenInMd}
-                      onChange={(e) => setIncludeHiddenInMd(e.target.checked)}
-                    />{' '}
-                    {t('app.hiddenCount', { count: hiddenCount })}
-                  </label>
-                )}
-                <button
-                  className="ufv-btn"
-                  title={t('app.copyMdTitle')}
-                  onClick={() =>
-                    getVsCodeApi().postMessage({ type: 'copyMarkdown', includeHidden: includeHiddenInMd })
-                  }
-                >
-                  {t('app.copyMdBtn')}
-                </button>
-                <button
-                  className="ufv-btn ufv-btn-ghost"
-                  title={t('app.openMdTabTitle')}
-                  onClick={() =>
-                    getVsCodeApi().postMessage({ type: 'exportMarkdownFile', includeHidden: includeHiddenInMd })
-                  }
-                >
-                  ↗
-                </button>
-              </>
-            )}
-
             {isEditableViewer && metadata.isWorkspaceTrusted && (editMode === 'edit' || dirty) && (
-              <>
-                <span className="ufv-divider" />
-                <button
-                  className={`ufv-btn ${dirty ? 'ufv-btn-success' : 'ufv-btn-primary'}`}
-                  title={t('app.saveTitle')}
-                  onClick={() => getVsCodeApi().postMessage({ type: 'requestSave', saveAs: false })}
-                >
-                  {saveLabel}
-                </button>
-                <button
-                  className="ufv-btn ufv-btn-ghost"
-                  title={t('app.saveAsTitle')}
-                  onClick={() => getVsCodeApi().postMessage({ type: 'requestSave', saveAs: true })}
-                >
-                  ⋯
-                </button>
-              </>
+              <button
+                type="button"
+                className={`ufv-btn ${dirty ? 'ufv-btn-success' : 'ufv-btn-primary'}`}
+                title={t('app.saveTitle')}
+                onClick={() => getVsCodeApi().postMessage({ type: 'requestSave', saveAs: false })}
+              >
+                {saveLabel}
+              </button>
             )}
+
+            <div className="ufv-menu-wrap" ref={topMenuRef}>
+              <button
+                type="button"
+                className={`ufv-btn ufv-btn-ghost ${showTopMenu ? 'ufv-btn-active' : ''}`}
+                title={t('app.moreMenuTitle')}
+                aria-expanded={showTopMenu}
+                onClick={() => setShowTopMenu((v) => !v)}
+              >
+                <span>{locale.toUpperCase()}</span>
+                <span className="ufv-caret">▾</span>
+              </button>
+
+              {showTopMenu && (
+                <div className="ufv-dropdown ufv-dropdown-right">
+                  <div className="ufv-dropdown-section">
+                    <span className="ufv-dropdown-label">{t('app.themeSection')}</span>
+                    <div className="ufv-seg" title={t('app.themeGroupTitle')}>
+                      <button
+                        type="button"
+                        className={`ufv-seg-btn ${theme === 'auto' ? 'ufv-seg-btn-active' : ''}`}
+                        onClick={() => changeTheme('auto')}
+                        title={t('app.themeAutoTitle')}
+                      >
+                        ◐
+                      </button>
+                      <button
+                        type="button"
+                        className={`ufv-seg-btn ${theme === 'light' ? 'ufv-seg-btn-active' : ''}`}
+                        onClick={() => changeTheme('light')}
+                        title={t('app.themeLightTitle')}
+                      >
+                        ☀
+                      </button>
+                      <button
+                        type="button"
+                        className={`ufv-seg-btn ${theme === 'dark' ? 'ufv-seg-btn-active' : ''}`}
+                        onClick={() => changeTheme('dark')}
+                        title={t('app.themeDarkTitle')}
+                      >
+                        ☾
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="ufv-dropdown-section">
+                    <span className="ufv-dropdown-label">{t('app.langSection')}</span>
+                    <div className="ufv-seg" title={t('app.langGroupTitle')}>
+                      <button
+                        type="button"
+                        className={`ufv-seg-btn ${locale === 'en' ? 'ufv-seg-btn-active' : ''}`}
+                        onClick={() => changeLanguage('en')}
+                        title={t('app.langEnTitle')}
+                      >
+                        EN
+                      </button>
+                      <button
+                        type="button"
+                        className={`ufv-seg-btn ${locale === 'vi' ? 'ufv-seg-btn-active' : ''}`}
+                        onClick={() => changeLanguage('vi')}
+                        title={t('app.langViTitle')}
+                      >
+                        VI
+                      </button>
+                    </div>
+                  </div>
+
+                  {(hasMarkdown || (isEditableViewer && metadata.isWorkspaceTrusted)) && (
+                    <>
+                      <div className="ufv-dropdown-sep" />
+                      <div className="ufv-dropdown-heading">{t('app.exportSection')}</div>
+                    </>
+                  )}
+
+                  {hasMarkdown && hiddenCount > 0 && (
+                    <label className="ufv-dropdown-check" title={t('app.hiddenToggleTitle')}>
+                      <input
+                        type="checkbox"
+                        checked={includeHiddenInMd}
+                        onChange={(e) => setIncludeHiddenInMd(e.target.checked)}
+                      />
+                      <span>{t('app.hiddenCount', { count: hiddenCount })}</span>
+                    </label>
+                  )}
+
+                  {hasMarkdown && (
+                    <>
+                      <button
+                        type="button"
+                        className="ufv-dropdown-item"
+                        title={t('app.copyMdTitle')}
+                        onClick={() => {
+                          setShowTopMenu(false);
+                          getVsCodeApi().postMessage({ type: 'copyMarkdown', includeHidden: includeHiddenInMd });
+                        }}
+                      >
+                        <span>{t('app.copyMdBtn')}</span>
+                        <span className="ufv-dropdown-kbd">AI</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ufv-dropdown-item"
+                        title={t('app.openMdTabTitle')}
+                        onClick={() => {
+                          setShowTopMenu(false);
+                          getVsCodeApi().postMessage({ type: 'exportMarkdownFile', includeHidden: includeHiddenInMd });
+                        }}
+                      >
+                        <span>{t('app.openMdTabBtn')}</span>
+                      </button>
+                    </>
+                  )}
+
+                  {isEditableViewer && metadata.isWorkspaceTrusted && (
+                    <button
+                      type="button"
+                      className="ufv-dropdown-item"
+                      title={t('app.saveAsTitle')}
+                      onClick={() => {
+                        setShowTopMenu(false);
+                        getVsCodeApi().postMessage({ type: 'requestSave', saveAs: true });
+                      }}
+                    >
+                      <span>{t('app.saveAsBtn')}</span>
+                      <span className="ufv-dropdown-kbd">Ctrl+Shift+S</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </header>
       )}

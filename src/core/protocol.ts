@@ -671,6 +671,7 @@ export type ViewerPayload =
 
 export type SpreadsheetMutation =
   | { op: 'setCell'; sheetIndex: number; row: number; col: number; value: string; formula?: string }
+  | { op: 'setRange'; sheetIndex: number; cells: Array<{ row: number; col: number; value: string }> }
   | { op: 'insertRow'; sheetIndex: number; atRow: number }
   | { op: 'deleteRow'; sheetIndex: number; atRow: number }
   | { op: 'insertCol'; sheetIndex: number; atCol: number }

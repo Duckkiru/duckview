@@ -203,7 +203,7 @@ body,
   background: var(--ufv-bg);
 }
 
-/* Single sleek top header bar */
+/* Single sleek top header bar — overflow visible for dropdown, file-group strictly clipped */
 .ufv-toolbar {
   display: flex;
   align-items: center;
@@ -213,7 +213,9 @@ body,
   background: var(--ufv-surface);
   border-bottom: 1px solid var(--ufv-border);
   flex-shrink: 0;
-  overflow: hidden;
+  position: relative;
+  z-index: 50;
+  overflow: visible;
 }
 
 .ufv-file-group {
@@ -221,7 +223,8 @@ body,
   align-items: center;
   gap: 8px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 0;
+  overflow: hidden;
 }
 
 .ufv-ext-pill {
@@ -599,13 +602,277 @@ body,
 .ufv-formula-bar {
   display: flex;
   align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  background: var(--ufv-bg);
+  border-bottom: 1px solid var(--ufv-border);
+  flex-shrink: 0;
+}
+
+/* Google Sheets–style compact menu + filter ribbon */
+.ufv-sheet-ribbon {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 6px 7px;
-  min-height: 40px;
+  gap: 6px 8px;
+  min-height: 38px;
   padding: 5px 12px;
   background: var(--ufv-surface);
   border-bottom: 1px solid var(--ufv-border);
   flex-shrink: 0;
+  position: relative;
+  z-index: 40;
+  overflow: visible;
+}
+
+.ufv-ribbon-menus {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ufv-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ufv-caret {
+  font-size: 10px;
+  opacity: 0.75;
+  margin-left: 1px;
+}
+
+.ufv-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 224px;
+  padding: 5px;
+  background: var(--ufv-surface-elevated);
+  border: 1px solid var(--ufv-control-border);
+  border-radius: var(--ufv-radius-md);
+  box-shadow: var(--ufv-shadow-md);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  font-weight: 400;
+}
+
+.ufv-dropdown-right {
+  left: auto;
+  right: 0;
+}
+
+.ufv-dropdown-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px;
+}
+
+.ufv-dropdown-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ufv-fg-secondary);
+}
+
+.ufv-dropdown-heading {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ufv-muted);
+  padding: 3px 8px 2px;
+}
+
+.ufv-dropdown-hint {
+  font-size: 11px;
+  color: var(--ufv-warn-fg);
+  background: var(--ufv-warn-bg);
+  border: 1px solid var(--ufv-warn-border);
+  border-radius: var(--ufv-radius-sm);
+  padding: 5px 8px;
+  margin-bottom: 3px;
+}
+
+.ufv-dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--ufv-radius-sm);
+  background: transparent;
+  color: var(--ufv-fg);
+  font-family: var(--ufv-font);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ufv-dropdown-item:hover:not(:disabled) {
+  background: var(--ufv-active-tint);
+  color: var(--ufv-fg);
+}
+
+.ufv-dropdown-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.ufv-dropdown-danger:hover:not(:disabled) {
+  background: var(--ufv-err-bg);
+  color: var(--ufv-danger-fg);
+}
+
+.ufv-dropdown-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--ufv-radius-sm);
+  font-size: 12px;
+  color: var(--ufv-fg);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ufv-dropdown-check:hover {
+  background: var(--ufv-hover);
+}
+
+.ufv-dropdown-kbd {
+  font-family: var(--ufv-mono);
+  font-size: 10.5px;
+  color: var(--ufv-muted);
+}
+
+.ufv-dropdown-sep {
+  height: 1px;
+  background: var(--ufv-border);
+  margin: 3px 4px;
+}
+
+.ufv-col-th-menu-open {
+  overflow: visible !important;
+  z-index: 30 !important;
+}
+
+.ufv-col-th-selected {
+  background: var(--ufv-active-tint) !important;
+  color: var(--ufv-fg) !important;
+}
+
+.ufv-col-menu-btn {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: var(--ufv-radius-sm);
+  background: transparent;
+  color: var(--ufv-muted);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ufv-col-th:hover .ufv-col-menu-btn,
+.ufv-col-th-menu-open .ufv-col-menu-btn,
+.ufv-col-th-filtered .ufv-col-menu-btn {
+  opacity: 1;
+}
+
+.ufv-col-menu-btn:hover {
+  background: var(--ufv-control-hover);
+  color: var(--ufv-fg);
+}
+
+.ufv-col-dropdown {
+  top: 100%;
+  left: 0;
+  min-width: 190px;
+}
+
+.ufv-cell-ctx-host {
+  overflow: visible !important;
+  position: relative;
+  z-index: 35 !important;
+}
+
+.ufv-ctx-menu {
+  top: calc(100% - 2px);
+  left: 0;
+  min-width: 210px;
+}
+
+.ufv-corner-cell {
+  cursor: pointer;
+}
+
+.ufv-row-num {
+  cursor: pointer;
+}
+
+.ufv-row-num-selected {
+  background: var(--ufv-active-tint) !important;
+  color: var(--ufv-fg) !important;
+  font-weight: 700;
+}
+
+.ufv-table td.ufv-cell-in-range {
+  background: var(--ufv-active-tint) !important;
+}
+
+/* Sticky Frozen Top Row (Row 1) — real Excel Freeze Panes */
+.ufv-table-freeze-row1 tbody tr.ufv-row-header td {
+  position: sticky;
+  top: 28px;
+  z-index: 4;
+  background: var(--ufv-surface) !important;
+  box-shadow: inset 0 -1px 0 var(--ufv-border), 0 2px 4px rgba(0, 0, 0, 0.12);
+}
+
+.ufv-table-freeze-row1 tbody tr.ufv-row-header td.ufv-row-num {
+  left: 0;
+  z-index: 5;
+  background: var(--ufv-header-bg) !important;
+}
+
+.ufv-excel-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: var(--ufv-radius-sm);
+  background: var(--ufv-control-bg);
+  border: 1px solid var(--ufv-control-border);
+  font-family: var(--ufv-mono);
+  font-size: 11px;
+  color: var(--ufv-fg);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .ufv-hide-narrow {
+    display: none !important;
+  }
 }
 
 .ufv-cell-ref {

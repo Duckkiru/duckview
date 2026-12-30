@@ -1,7 +1,17 @@
 // Copyright (c) 2026 Duckkiru (https://github.com/Duckkiru)
 // All Rights Reserved.
 
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactElement,
+} from 'react';
 import type {
   SpreadsheetCell,
   SpreadsheetFilterOptions,
@@ -10,7 +20,11 @@ import type {
   SpreadsheetPayload,
   SpreadsheetSheetSummary,
 } from '../../core/protocol';
-import { extractHighlightTerms, findHighlightRanges } from '../../core/spreadsheetSearch';
+import {
+  extractHighlightTerms,
+  findHighlightRanges,
+  parseLooseNumber,
+} from '../../core/spreadsheetSearch';
 import { useI18n } from '../i18n';
 import { getVsCodeApi, onHostMessage } from '../vscodeApi';
 
@@ -18,6 +32,8 @@ interface Props {
   payload: SpreadsheetPayload;
   canEdit: boolean;
 }
+
+type OpenMenuId = 'edit' | 'data' | 'view' | null;
 
 const PAGE_SIZE = 200;
 
@@ -47,6 +63,21 @@ function renderHighlightedText(
   return nodes;
 }
 
+/**
+ * Parses clipboard TSV text (from Microsoft Excel / Google Sheets / plain text) into a 2D grid.
+ */
+export function parseClipboardGrid(raw: string): string[][] {
+  const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const trimmedTrailing = normalized.endsWith('\n') ? normalized.slice(0, -1) : normalized;
+  if (!trimmedTrailing) return [];
+  return trimmedTrailing.split('\n').map((line) => line.split('\t'));
+}
+
+function formatStatNum(n: number): string {
+  if (!Number.isFinite(n)) return '0';
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(n);
+}
+
 export default function SpreadsheetViewer({ payload, canEdit }: Props) {
   const { t } = useI18n();
   const [sheets, setSheets] = useState<SpreadsheetSheetSummary[]>(payload.sheets);
@@ -69,17 +100,29 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
   const [useRegex, setUseRegex] = useState(false);
 
   const [selected, setSelected] = useState<{ row: number; col: number }>({ row: 0, col: 0 });
+  const [anchor, setAnchor] = useState<{ row: number; col: number }>({ row: 0, col: 0 });
   const [editing, setEditing] = useState(false);
   const [formulaInput, setFormulaInput] = useState('');
+
+  // Excel / Google Sheets view preferences
+  const [freezeTopRow, setFreezeTopRow] = useState(true);
   const [wrapText, setWrapText] = useState(false);
+  const [showFormulas, setShowFormulas] = useState(false);
   const [colWidths, setColWidths] = useState<Record<number, number>>({});
+
+  // Menus & overlays
+  const [openMenu, setOpenMenu] = useState<OpenMenuId>(null);
+  const [openColMenu, setOpenColMenu] = useState<number | null>(null);
+  const [contextCell, setContextCell] = useState<{ row: number; col: number } | null>(null);
   const [showReplace, setShowReplace] = useState(false);
   const [findText, setFindText] = useState('');
   const [replaceText, setReplaceText] = useState('');
 
+  const ribbonRef = useRef<HTMLDivElement | null>(null);
   const tableWrapRef = useRef<HTMLDivElement | null>(null);
   const filterInputRef = useRef<HTMLInputElement | null>(null);
   const resizeRef = useRef<{ col: number; startX: number; startW: number } | null>(null);
+  const draggingRangeRef = useRef(false);
   const filterTimerRef = useRef<number | null>(null);
   const latestReqIdRef = useRef<string | null>(null);
 
@@ -95,16 +138,19 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
     setFilteredRows(payload.filteredRows);
     setFilterError(payload.filterError);
     setSelected({ row: 0, col: 0 });
+    setAnchor({ row: 0, col: 0 });
     setEditing(false);
     setQuery('');
     setFilterCol(-1);
+    setOpenMenu(null);
+    setOpenColMenu(null);
+    setContextCell(null);
     latestReqIdRef.current = null;
   }, [payload]);
 
   useEffect(() => {
     return onHostMessage((msg) => {
       if (msg.type === 'spreadsheetPage') {
-        // Ignore superseded page/filter responses from earlier keystrokes
         const isSyncPush =
           msg.requestId === 'mut' ||
           msg.requestId === 'undo' ||
@@ -132,6 +178,12 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
     });
   }, []);
 
+  const closeAllMenus = useCallback(() => {
+    setOpenMenu(null);
+    setOpenColMenu(null);
+    setContextCell(null);
+  }, []);
+
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       const r = resizeRef.current;
@@ -141,24 +193,53 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
     };
     const onUp = () => {
       resizeRef.current = null;
+      draggingRangeRef.current = false;
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (!target.closest('.ufv-menu-wrap') && !target.closest('.ufv-col-dropdown') && !target.closest('.ufv-ctx-menu')) {
+        closeAllMenus();
+      }
     };
     const onGlobalKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      const lower = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && lower === 'f') {
         e.preventDefault();
+        closeAllMenus();
         filterInputRef.current?.focus();
         filterInputRef.current?.select();
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'h' && canEdit) {
+        e.preventDefault();
+        closeAllMenus();
+        setShowReplace((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '`') {
+        e.preventDefault();
+        setShowFormulas((v) => !v);
+      } else if (e.key === 'F9') {
+        e.preventDefault();
+        getVsCodeApi().postMessage({
+          type: 'mutateSpreadsheet',
+          mutation: { op: 'recalculate', sheetIndex: activeSheet },
+          viewStartRow: startRow,
+          pageSize: PAGE_SIZE,
+        });
+      } else if (e.key === 'Escape') {
+        closeAllMenus();
       }
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onGlobalKey);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onGlobalKey);
       if (filterTimerRef.current !== null) window.clearTimeout(filterTimerRef.current);
     };
-  }, []);
+  }, [activeSheet, canEdit, closeAllMenus, startRow]);
 
   const currentFilterOptions = useMemo<SpreadsheetFilterOptions>(
     () => ({
@@ -170,43 +251,49 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
     [filterCol, keepHeader, matchExact, useRegex],
   );
 
-  const requestPage = (
-    sheetIdx: number,
-    nextStart: number,
-    nextFilter = query,
-    nextOpts: SpreadsheetFilterOptions = currentFilterOptions,
-  ) => {
-    setEditing(false);
-    const reqId = `sp-${sheetIdx}-${nextStart}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    latestReqIdRef.current = reqId;
-    getVsCodeApi().postMessage({
-      type: 'requestSpreadsheetPage',
-      requestId: reqId,
-      sheetIndex: sheetIdx,
-      startRow: nextStart,
-      rowCount: PAGE_SIZE,
-      filterQuery: nextFilter.trim() || undefined,
-      filterOptions: nextFilter.trim() ? nextOpts : undefined,
-    });
-  };
+  const requestPage = useCallback(
+    (
+      sheetIdx: number,
+      nextStart: number,
+      nextFilter = query,
+      nextOpts: SpreadsheetFilterOptions = currentFilterOptions,
+    ) => {
+      setEditing(false);
+      const reqId = `sp-${sheetIdx}-${nextStart}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      latestReqIdRef.current = reqId;
+      getVsCodeApi().postMessage({
+        type: 'requestSpreadsheetPage',
+        requestId: reqId,
+        sheetIndex: sheetIdx,
+        startRow: nextStart,
+        rowCount: PAGE_SIZE,
+        filterQuery: nextFilter.trim() || undefined,
+        filterOptions: nextFilter.trim() ? nextOpts : undefined,
+      });
+    },
+    [currentFilterOptions, query],
+  );
 
-  const triggerFilterNow = (
-    nextQuery: string,
-    nextOpts: SpreadsheetFilterOptions = currentFilterOptions,
-    debounceMs = 0,
-  ) => {
-    if (filterTimerRef.current !== null) {
-      window.clearTimeout(filterTimerRef.current);
-      filterTimerRef.current = null;
-    }
-    if (debounceMs > 0) {
-      filterTimerRef.current = window.setTimeout(() => {
+  const triggerFilterNow = useCallback(
+    (
+      nextQuery: string,
+      nextOpts: SpreadsheetFilterOptions = currentFilterOptions,
+      debounceMs = 0,
+    ) => {
+      if (filterTimerRef.current !== null) {
+        window.clearTimeout(filterTimerRef.current);
+        filterTimerRef.current = null;
+      }
+      if (debounceMs > 0) {
+        filterTimerRef.current = window.setTimeout(() => {
+          requestPage(activeSheet, 0, nextQuery, nextOpts);
+        }, debounceMs);
+      } else {
         requestPage(activeSheet, 0, nextQuery, nextOpts);
-      }, debounceMs);
-    } else {
-      requestPage(activeSheet, 0, nextQuery, nextOpts);
-    }
-  };
+      }
+    },
+    [activeSheet, currentFilterOptions, requestPage],
+  );
 
   const handleFilterChange = (val: string) => {
     setQuery(val);
@@ -220,17 +307,20 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
     triggerFilterNow('', { columnIndex: undefined, keepHeader, matchExact, useRegex }, 0);
   };
 
-  const mutate = (mutation: SpreadsheetMutation) => {
-    if (!canEdit && mutation.op !== 'recalculate') return;
-    getVsCodeApi().postMessage({
-      type: 'mutateSpreadsheet',
-      mutation,
-      viewStartRow: startRow,
-      pageSize: PAGE_SIZE,
-      filterQuery: query.trim() || undefined,
-      filterOptions: query.trim() ? currentFilterOptions : undefined,
-    });
-  };
+  const mutate = useCallback(
+    (mutation: SpreadsheetMutation) => {
+      if (!canEdit && mutation.op !== 'recalculate') return;
+      getVsCodeApi().postMessage({
+        type: 'mutateSpreadsheet',
+        mutation,
+        viewStartRow: startRow,
+        pageSize: PAGE_SIZE,
+        filterQuery: query.trim() || undefined,
+        filterOptions: query.trim() ? currentFilterOptions : undefined,
+      });
+    },
+    [canEdit, currentFilterOptions, query, startRow],
+  );
 
   const isFiltering = query.trim().length > 0;
   const showPinnedHeader = Boolean(isFiltering && keepHeader && headerRow);
@@ -247,11 +337,13 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
     return dataEntries;
   }, [rows, rowIndices, startRow, showPinnedHeader, headerRow]);
 
-  const selectedEntry = useMemo(
-    () => displayedRows.find((d) => d.absRow === selected.row),
-    [displayedRows, selected.row],
-  );
-  const currentCell = selectedEntry?.r[selected.col];
+  const rowMap = useMemo(() => {
+    const m = new Map<number, SpreadsheetCell[]>();
+    for (const d of displayedRows) m.set(d.absRow, d.r);
+    return m;
+  }, [displayedRows]);
+
+  const currentCell = rowMap.get(selected.row)?.[selected.col];
 
   useEffect(() => {
     if (!editing) {
@@ -259,21 +351,219 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
     }
   }, [selected.row, selected.col, currentCell?.value, currentCell?.formula, editing]);
 
-  const commitCellEdit = (raw: string) => {
-    setEditing(false);
-    const prev = currentCell?.formula ? `=${currentCell.formula}` : currentCell?.value ?? '';
-    if (raw === prev) return;
-    mutate({
-      op: 'setCell',
-      sheetIndex: activeSheet,
-      row: selected.row,
-      col: selected.col,
-      value: raw,
-    });
-  };
+  const selRange = useMemo(() => {
+    const minRow = Math.min(anchor.row, selected.row);
+    const maxRow = Math.max(anchor.row, selected.row);
+    const minCol = Math.min(anchor.col, selected.col);
+    const maxCol = Math.max(anchor.col, selected.col);
+    const isMulti = minRow !== maxRow || minCol !== maxCol;
+    return { minRow, maxRow, minCol, maxCol, isMulti };
+  }, [anchor.col, anchor.row, selected.col, selected.row]);
+
+  const rangeRefLabel = useMemo(() => {
+    const startRef = `${colIndexToLetter(selRange.minCol)}${selRange.minRow + 1}`;
+    if (!selRange.isMulti) return startRef;
+    return `${startRef}:${colIndexToLetter(selRange.maxCol)}${selRange.maxRow + 1}`;
+  }, [selRange]);
+
+  // Live Microsoft Excel status bar aggregates (Count / Sum / Avg / Min / Max)
+  const selectionStats = useMemo(() => {
+    if (!selRange.isMulti) return null;
+    let nonEmpty = 0;
+    let numCount = 0;
+    let sum = 0;
+    let min = Infinity;
+    let max = -Infinity;
+
+    for (const d of displayedRows) {
+      if (d.absRow < selRange.minRow || d.absRow > selRange.maxRow) continue;
+      for (let c = selRange.minCol; c <= selRange.maxCol; c++) {
+        const val = d.r[c]?.value ?? '';
+        if (val.trim() === '') continue;
+        nonEmpty++;
+        const n = parseLooseNumber(val);
+        if (Number.isFinite(n)) {
+          numCount++;
+          sum += n;
+          if (n < min) min = n;
+          if (n > max) max = n;
+        }
+      }
+    }
+
+    if (nonEmpty === 0) return null;
+    return {
+      nonEmpty,
+      numCount,
+      sum,
+      avg: numCount > 0 ? sum / numCount : 0,
+      min,
+      max,
+    };
+  }, [displayedRows, selRange]);
 
   const sheetSummary = sheets[activeSheet];
   const colCount = Math.max(1, sheetSummary?.colCount ?? 1);
+
+  const selectSingle = (row: number, col: number) => {
+    setSelected({ row, col });
+    setAnchor({ row, col });
+    setEditing(false);
+  };
+
+  const commitCellEdit = (raw: string, move?: 'down' | 'up' | 'right' | 'left') => {
+    setEditing(false);
+    const prev = currentCell?.formula ? `=${currentCell.formula}` : currentCell?.value ?? '';
+    if (raw !== prev) {
+      mutate({
+        op: 'setCell',
+        sheetIndex: activeSheet,
+        row: selected.row,
+        col: selected.col,
+        value: raw,
+      });
+    }
+    if (move && displayedRows.length > 0) {
+      const curPos = Math.max(0, displayedRows.findIndex((d) => d.absRow === selected.row));
+      if (move === 'down') {
+        const next = displayedRows[Math.min(displayedRows.length - 1, curPos + 1)];
+        if (next) selectSingle(next.absRow, selected.col);
+      } else if (move === 'up') {
+        const prevRow = displayedRows[Math.max(0, curPos - 1)];
+        if (prevRow) selectSingle(prevRow.absRow, selected.col);
+      } else if (move === 'right') {
+        selectSingle(selected.row, Math.min(colCount - 1, selected.col + 1));
+      } else if (move === 'left') {
+        selectSingle(selected.row, Math.max(0, selected.col - 1));
+      }
+      tableWrapRef.current?.focus({ preventScroll: true });
+    }
+  };
+
+  const copySelectionTsv = useCallback(() => {
+    const lines: string[] = [];
+    for (const d of displayedRows) {
+      if (d.absRow < selRange.minRow || d.absRow > selRange.maxRow) continue;
+      const vals: string[] = [];
+      for (let c = selRange.minCol; c <= selRange.maxCol; c++) {
+        const cell = d.r[c];
+        const raw = showFormulas && cell?.formula ? `=${cell.formula}` : cell?.value ?? '';
+        vals.push(raw.replace(/\t/g, ' ').replace(/\r?\n/g, ' '));
+      }
+      lines.push(vals.join('\t'));
+    }
+    if (lines.length === 0) return;
+    getVsCodeApi().postMessage({
+      type: 'copyPlainText',
+      text: lines.join('\n'),
+      label: rangeRefLabel,
+    });
+  }, [displayedRows, rangeRefLabel, selRange, showFormulas]);
+
+  const applyPasteText = useCallback(
+    (rawText: string) => {
+      if (!canEdit || !rawText) return;
+      const grid = parseClipboardGrid(rawText);
+      if (grid.length === 0) return;
+      const cells: Array<{ row: number; col: number; value: string }> = [];
+      for (let dr = 0; dr < grid.length; dr++) {
+        for (let dc = 0; dc < grid[dr].length; dc++) {
+          cells.push({
+            row: selRange.minRow + dr,
+            col: selRange.minCol + dc,
+            value: grid[dr][dc],
+          });
+        }
+      }
+      if (cells.length === 1) {
+        mutate({
+          op: 'setCell',
+          sheetIndex: activeSheet,
+          row: cells[0].row,
+          col: cells[0].col,
+          value: cells[0].value,
+        });
+      } else if (cells.length > 1) {
+        mutate({ op: 'setRange', sheetIndex: activeSheet, cells });
+      }
+    },
+    [activeSheet, canEdit, mutate, selRange.minCol, selRange.minRow],
+  );
+
+  const pasteFromClipboardApi = useCallback(async () => {
+    if (!canEdit) return;
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (txt) applyPasteText(txt);
+    } catch {
+      // Clipboard API may be blocked until Ctrl+V paste event fires
+      tableWrapRef.current?.focus({ preventScroll: true });
+    }
+  }, [applyPasteText, canEdit]);
+
+  const clearSelectedCells = useCallback(() => {
+    if (!canEdit) return;
+    const cells: Array<{ row: number; col: number; value: string }> = [];
+    for (const d of displayedRows) {
+      if (d.absRow < selRange.minRow || d.absRow > selRange.maxRow) continue;
+      for (let c = selRange.minCol; c <= selRange.maxCol; c++) {
+        if ((d.r[c]?.value ?? '') !== '' || d.r[c]?.formula) {
+          cells.push({ row: d.absRow, col: c, value: '' });
+        }
+      }
+    }
+    if (cells.length === 0) return;
+    if (cells.length === 1) {
+      mutate({ op: 'setCell', sheetIndex: activeSheet, row: cells[0].row, col: cells[0].col, value: '' });
+    } else {
+      mutate({ op: 'setRange', sheetIndex: activeSheet, cells });
+    }
+  }, [activeSheet, canEdit, displayedRows, mutate, selRange]);
+
+  const computeAutoFitWidth = useCallback(
+    (colIdx: number): number => {
+      let maxChars = colIndexToLetter(colIdx).length + 3;
+      const sampleLimit = Math.min(displayedRows.length, 200);
+      for (let i = 0; i < sampleLimit; i++) {
+        const val = displayedRows[i].r[colIdx]?.value ?? '';
+        const firstLine = val.split(/\r?\n/)[0] ?? '';
+        if (firstLine.length > maxChars) maxChars = firstLine.length;
+      }
+      return Math.max(76, Math.min(380, Math.round(maxChars * 7.6 + 26)));
+    },
+    [displayedRows],
+  );
+
+  const autoFitColumn = useCallback(
+    (colIdx: number) => {
+      setColWidths((prev) => ({ ...prev, [colIdx]: computeAutoFitWidth(colIdx) }));
+    },
+    [computeAutoFitWidth],
+  );
+
+  const autoFitAllColumns = useCallback(() => {
+    const next: Record<number, number> = {};
+    for (let c = 0; c < Math.min(colCount, 100); c++) {
+      next[c] = computeAutoFitWidth(c);
+    }
+    setColWidths(next);
+  }, [colCount, computeAutoFitWidth]);
+
+  const filterByCellValue = useCallback(
+    (colIdx: number, val: string) => {
+      const trimmed = val.trim();
+      const q = trimmed ? `"${trimmed.replace(/"/g, '')}"` : 'is:empty';
+      setFilterCol(colIdx);
+      setQuery(q);
+      triggerFilterNow(
+        q,
+        { columnIndex: colIdx, keepHeader, matchExact, useRegex: false },
+        0,
+      );
+      setUseRegex(false);
+    },
+    [keepHeader, matchExact, triggerFilterNow],
+  );
 
   const columnOptions = useMemo(() => {
     const list: Array<{ idx: number; label: string }> = [];
@@ -286,7 +576,6 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
     return list;
   }, [colCount, headerRow]);
 
-  // Highlight terms / safe compiled regex for cell text marking
   const { highlightTerms, highlightRegex } = useMemo(() => {
     const trimmed = query.trim();
     if (!trimmed || filterError) {
@@ -309,7 +598,6 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
     };
   }, [query, matchExact, useRegex, filterError]);
 
-  // Merge lookup maps (disabled when filtering rows out of order)
   const { mergeOriginMap, mergeHiddenSet } = useMemo(() => {
     const origins = new Map<string, { rowSpan: number; colSpan: number }>();
     const hidden = new Set<string>();
@@ -333,74 +621,389 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
     return { mergeOriginMap: origins, mergeHiddenSet: hidden };
   }, [merges, isFiltering, startRow, rows.length]);
 
-  const handleGridKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+  const handleGridKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (editing || displayedRows.length === 0) return;
     const curPos = Math.max(0, displayedRows.findIndex((d) => d.absRow === selected.row));
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
-      const val = currentCell?.value ?? '';
-      if (val) {
-        e.preventDefault();
-        getVsCodeApi().postMessage({
-          type: 'copyPlainText',
-          text: val,
-          label: `${colIndexToLetter(selected.col)}${selected.row + 1}`,
-        });
-      }
+      e.preventDefault();
+      copySelectionTsv();
       return;
     }
+
+    if ((e.key === 'Delete' || e.key === 'Backspace') && canEdit) {
+      e.preventDefault();
+      clearSelectedCells();
+      return;
+    }
+
+    const extend = e.shiftKey;
+    const moveTo = (nextRow: number, nextCol: number) => {
+      setSelected({ row: nextRow, col: nextCol });
+      if (!extend) setAnchor({ row: nextRow, col: nextCol });
+    };
 
     if (e.key === 'ArrowDown' || (e.key === 'Enter' && !e.shiftKey)) {
       e.preventDefault();
       const next = displayedRows[Math.min(displayedRows.length - 1, curPos + 1)];
-      if (next) setSelected({ row: next.absRow, col: selected.col });
+      if (next) moveTo(next.absRow, selected.col);
     } else if (e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey)) {
       e.preventDefault();
       const prev = displayedRows[Math.max(0, curPos - 1)];
-      if (prev) setSelected({ row: prev.absRow, col: selected.col });
+      if (prev) moveTo(prev.absRow, selected.col);
     } else if (e.key === 'ArrowRight' || (e.key === 'Tab' && !e.shiftKey)) {
       e.preventDefault();
-      setSelected({ row: selected.row, col: Math.min(colCount - 1, selected.col + 1) });
+      moveTo(selected.row, Math.min(colCount - 1, selected.col + 1));
     } else if (e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey)) {
       e.preventDefault();
-      setSelected({ row: selected.row, col: Math.max(0, selected.col - 1) });
+      moveTo(selected.row, Math.max(0, selected.col - 1));
     } else if (e.key === 'F2' && canEdit) {
       e.preventDefault();
       setFormulaInput(currentCell?.formula ? `=${currentCell.formula}` : currentCell?.value ?? '');
       setEditing(true);
+    } else if (
+      canEdit &&
+      e.key.length === 1 &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey
+    ) {
+      // Direct typing starts editing immediately like Microsoft Excel
+      e.preventDefault();
+      setFormulaInput(e.key);
+      setEditing(true);
     }
   };
 
+  const handleGridPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (editing || !canEdit) return;
+    const text = e.clipboardData?.getData('text/plain');
+    if (text) {
+      e.preventDefault();
+      applyPasteText(text);
+    }
+  };
+
+  const handleCellContextMenu = (e: ReactMouseEvent<HTMLTableCellElement>, absRow: number, c: number) => {
+    e.preventDefault();
+    setOpenMenu(null);
+    setOpenColMenu(null);
+    const insideRange =
+      absRow >= selRange.minRow &&
+      absRow <= selRange.maxRow &&
+      c >= selRange.minCol &&
+      c <= selRange.maxCol;
+    if (!insideRange) {
+      selectSingle(absRow, c);
+    }
+    setContextCell({ row: absRow, col: c });
+  };
+
   const effectiveTotal = filteredRows !== undefined ? filteredRows : totalRows;
+  const activeColLetter = colIndexToLetter(selected.col);
 
   return (
     <div className="ufv-sheet-root">
-      <div className="ufv-formula-bar">
-        <span className="ufv-cell-ref">
-          {colIndexToLetter(selected.col)}
-          {selected.row + 1}
-        </span>
-        <span className="ufv-fx">fx</span>
-        <input
-          className="ufv-input ufv-formula-input"
-          readOnly={!canEdit}
-          value={formulaInput}
-          placeholder={canEdit ? t('sheet.formulaPlaceholderEdit') : t('sheet.formulaPlaceholderView')}
-          onChange={(e) => {
-            setEditing(true);
-            setFormulaInput(e.target.value);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') commitCellEdit(formulaInput);
-            if (e.key === 'Escape') setEditing(false);
-          }}
-          onBlur={() => {
-            if (editing) commitCellEdit(formulaInput);
-          }}
-        />
+      {/* Row 1: Compact Google Sheets–style Menu Ribbon + Smart Filter */}
+      <div className="ufv-sheet-ribbon" ref={ribbonRef}>
+        <div className="ufv-ribbon-menus">
+          {/* Edit menu */}
+          <div className="ufv-menu-wrap">
+            <button
+              type="button"
+              className={`ufv-btn ufv-btn-ghost ${openMenu === 'edit' ? 'ufv-btn-active' : ''}`}
+              aria-expanded={openMenu === 'edit'}
+              onClick={() => {
+                setOpenColMenu(null);
+                setContextCell(null);
+                setOpenMenu((m) => (m === 'edit' ? null : 'edit'));
+              }}
+            >
+              <span>{t('sheet.menuEdit')}</span>
+              <span className="ufv-caret">▾</span>
+            </button>
+            {openMenu === 'edit' && (
+              <div className="ufv-dropdown">
+                {!canEdit && (
+                  <div className="ufv-dropdown-hint">{t('sheet.editModeRequiredHint')}</div>
+                )}
+                <button
+                  type="button"
+                  className="ufv-dropdown-item"
+                  onClick={() => {
+                    closeAllMenus();
+                    copySelectionTsv();
+                  }}
+                >
+                  <span>{t('sheet.copySelection')}</span>
+                  <span className="ufv-dropdown-kbd">Ctrl+C</span>
+                </button>
+                <button
+                  type="button"
+                  className="ufv-dropdown-item"
+                  disabled={!canEdit}
+                  onClick={() => {
+                    closeAllMenus();
+                    void pasteFromClipboardApi();
+                  }}
+                >
+                  <span>{t('sheet.pasteHere')}</span>
+                  <span className="ufv-dropdown-kbd">Ctrl+V</span>
+                </button>
+                <button
+                  type="button"
+                  className="ufv-dropdown-item"
+                  disabled={!canEdit}
+                  onClick={() => {
+                    closeAllMenus();
+                    clearSelectedCells();
+                  }}
+                >
+                  <span>{t('sheet.clearCells')}</span>
+                  <span className="ufv-dropdown-kbd">Del</span>
+                </button>
+                <div className="ufv-dropdown-sep" />
+                <button
+                  type="button"
+                  className="ufv-dropdown-item"
+                  disabled={!canEdit}
+                  onClick={() => {
+                    closeAllMenus();
+                    mutate({ op: 'insertRow', sheetIndex: activeSheet, atRow: selected.row });
+                  }}
+                >
+                  <span>{t('sheet.insertRowAbove')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ufv-dropdown-item"
+                  disabled={!canEdit}
+                  onClick={() => {
+                    closeAllMenus();
+                    mutate({ op: 'insertRow', sheetIndex: activeSheet, atRow: selected.row + 1 });
+                  }}
+                >
+                  <span>{t('sheet.insertRowBelow')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ufv-dropdown-item ufv-dropdown-danger"
+                  disabled={!canEdit}
+                  onClick={() => {
+                    closeAllMenus();
+                    mutate({ op: 'deleteRow', sheetIndex: activeSheet, atRow: selected.row });
+                  }}
+                >
+                  <span>{t('sheet.deleteRowTitle')}</span>
+                </button>
+                <div className="ufv-dropdown-sep" />
+                <button
+                  type="button"
+                  className="ufv-dropdown-item"
+                  disabled={!canEdit}
+                  onClick={() => {
+                    closeAllMenus();
+                    mutate({ op: 'insertCol', sheetIndex: activeSheet, atCol: selected.col });
+                  }}
+                >
+                  <span>{t('sheet.insertColLeft')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ufv-dropdown-item"
+                  disabled={!canEdit}
+                  onClick={() => {
+                    closeAllMenus();
+                    mutate({ op: 'insertCol', sheetIndex: activeSheet, atCol: selected.col + 1 });
+                  }}
+                >
+                  <span>{t('sheet.insertColRight')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ufv-dropdown-item ufv-dropdown-danger"
+                  disabled={!canEdit}
+                  onClick={() => {
+                    closeAllMenus();
+                    mutate({ op: 'deleteCol', sheetIndex: activeSheet, atCol: selected.col });
+                  }}
+                >
+                  <span>{t('sheet.deleteColTitle')}</span>
+                </button>
+                <div className="ufv-dropdown-sep" />
+                <button
+                  type="button"
+                  className="ufv-dropdown-item"
+                  disabled={!canEdit}
+                  onClick={() => {
+                    closeAllMenus();
+                    setShowReplace((v) => !v);
+                  }}
+                >
+                  <span>{t('sheet.replaceTitle')}</span>
+                  <span className="ufv-dropdown-kbd">Ctrl+H</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Data menu */}
+          <div className="ufv-menu-wrap">
+            <button
+              type="button"
+              className={`ufv-btn ufv-btn-ghost ${openMenu === 'data' ? 'ufv-btn-active' : ''}`}
+              aria-expanded={openMenu === 'data'}
+              onClick={() => {
+                setOpenColMenu(null);
+                setContextCell(null);
+                setOpenMenu((m) => (m === 'data' ? null : 'data'));
+              }}
+            >
+              <span>{t('sheet.menuData')}</span>
+              <span className="ufv-caret">▾</span>
+            </button>
+            {openMenu === 'data' && (
+              <div className="ufv-dropdown">
+                <button
+                  type="button"
+                  className="ufv-dropdown-item"
+                  disabled={!canEdit}
+                  onClick={() => {
+                    closeAllMenus();
+                    mutate({ op: 'sortCol', sheetIndex: activeSheet, col: selected.col, asc: true });
+                  }}
+                >
+                  <span>↑ {t('sheet.sortAscTitle')} ({activeColLetter})</span>
+                </button>
+                <button
+                  type="button"
+                  className="ufv-dropdown-item"
+                  disabled={!canEdit}
+                  onClick={() => {
+                    closeAllMenus();
+                    mutate({ op: 'sortCol', sheetIndex: activeSheet, col: selected.col, asc: false });
+                  }}
+                >
+                  <span>↓ {t('sheet.sortDescTitle')} ({activeColLetter})</span>
+                </button>
+                <button
+                  type="button"
+                  className="ufv-dropdown-item"
+                  onClick={() => {
+                    closeAllMenus();
+                    filterByCellValue(selected.col, currentCell?.value ?? '');
+                  }}
+                >
+                  <span>{t('sheet.filterByCell')}</span>
+                </button>
+                {isFiltering && !filterError && (filteredRows ?? rows.length) > 0 && (
+                  <button
+                    type="button"
+                    className="ufv-dropdown-item"
+                    onClick={() => {
+                      closeAllMenus();
+                      getVsCodeApi().postMessage({
+                        type: 'copyFilteredSpreadsheet',
+                        sheetIndex: activeSheet,
+                        filterQuery: query.trim(),
+                        filterOptions: currentFilterOptions,
+                      });
+                    }}
+                  >
+                    <span>📋 {t('sheet.filterCopyBtn')}</span>
+                  </button>
+                )}
+                <div className="ufv-dropdown-sep" />
+                <label className="ufv-dropdown-check">
+                  <input
+                    type="checkbox"
+                    checked={keepHeader}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setKeepHeader(next);
+                      if (query.trim()) {
+                        triggerFilterNow(query, { ...currentFilterOptions, keepHeader: next });
+                      }
+                    }}
+                  />
+                  <span>{t('sheet.keepHeaderOpt')}</span>
+                </label>
+                <div className="ufv-dropdown-sep" />
+                <button
+                  type="button"
+                  className="ufv-dropdown-item"
+                  onClick={() => {
+                    closeAllMenus();
+                    mutate({ op: 'recalculate', sheetIndex: activeSheet });
+                  }}
+                >
+                  <span>{t('sheet.recalcTitle')}</span>
+                  <span className="ufv-dropdown-kbd">F9</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* View menu */}
+          <div className="ufv-menu-wrap">
+            <button
+              type="button"
+              className={`ufv-btn ufv-btn-ghost ${openMenu === 'view' ? 'ufv-btn-active' : ''}`}
+              aria-expanded={openMenu === 'view'}
+              onClick={() => {
+                setOpenColMenu(null);
+                setContextCell(null);
+                setOpenMenu((m) => (m === 'view' ? null : 'view'));
+              }}
+            >
+              <span>{t('sheet.menuView')}</span>
+              <span className="ufv-caret">▾</span>
+            </button>
+            {openMenu === 'view' && (
+              <div className="ufv-dropdown">
+                <label className="ufv-dropdown-check">
+                  <input
+                    type="checkbox"
+                    checked={freezeTopRow}
+                    onChange={(e) => setFreezeTopRow(e.target.checked)}
+                  />
+                  <span>{t('sheet.freezeTopRow')}</span>
+                </label>
+                <label className="ufv-dropdown-check">
+                  <input
+                    type="checkbox"
+                    checked={wrapText}
+                    onChange={(e) => setWrapText(e.target.checked)}
+                  />
+                  <span>{t('sheet.wrapTitle')}</span>
+                </label>
+                <label className="ufv-dropdown-check">
+                  <input
+                    type="checkbox"
+                    checked={showFormulas}
+                    onChange={(e) => setShowFormulas(e.target.checked)}
+                  />
+                  <span>{t('sheet.showFormulas')}</span>
+                </label>
+                <div className="ufv-dropdown-sep" />
+                <button
+                  type="button"
+                  className="ufv-dropdown-item"
+                  onClick={() => {
+                    closeAllMenus();
+                    autoFitAllColumns();
+                  }}
+                >
+                  <span>{t('sheet.autoFitCols')}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
 
         <span className="ufv-divider" />
 
+        {/* Smart Filter group */}
         <div className="ufv-filter-group">
           <select
             className="ufv-select ufv-filter-col-select"
@@ -487,96 +1090,35 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           >
             .*
           </button>
-
-          <button
-            type="button"
-            className={`ufv-btn ufv-btn-ghost ${keepHeader ? 'ufv-btn-active' : ''}`}
-            title={t('sheet.filterHeaderTitle')}
-            onClick={() => {
-              const next = !keepHeader;
-              setKeepHeader(next);
-              if (query.trim()) {
-                triggerFilterNow(query, { ...currentFilterOptions, keepHeader: next });
-              }
-            }}
-          >
-            {t('sheet.filterHeaderBtn')}
-          </button>
         </div>
+      </div>
 
-        <span className="ufv-divider" />
-
-        <button
-          className={`ufv-btn ufv-btn-ghost ${wrapText ? 'ufv-btn-active' : ''}`}
-          title={t('sheet.wrapTitle')}
-          onClick={() => setWrapText((w) => !w)}
-        >
-          {t('sheet.wrapBtn')}
-        </button>
-
-        <button
-          className="ufv-btn ufv-btn-ghost"
-          title={t('sheet.recalcTitle')}
-          onClick={() => mutate({ op: 'recalculate', sheetIndex: activeSheet })}
-        >
-          {t('sheet.recalcBtn')}
-        </button>
-
-        {canEdit && (
-          <>
-            <span className="ufv-divider" />
-            <button
-              className="ufv-btn ufv-btn-ghost"
-              title={t('sheet.insertRowTitle')}
-              onClick={() => mutate({ op: 'insertRow', sheetIndex: activeSheet, atRow: selected.row + 1 })}
-            >
-              {t('sheet.insertRowBtn')}
-            </button>
-            <button
-              className="ufv-btn ufv-btn-ghost ufv-btn-danger"
-              title={t('sheet.deleteRowTitle')}
-              onClick={() => mutate({ op: 'deleteRow', sheetIndex: activeSheet, atRow: selected.row })}
-            >
-              {t('sheet.deleteRowBtn')}
-            </button>
-            <button
-              className="ufv-btn ufv-btn-ghost"
-              title={t('sheet.insertColTitle')}
-              onClick={() => mutate({ op: 'insertCol', sheetIndex: activeSheet, atCol: selected.col + 1 })}
-            >
-              {t('sheet.insertColBtn')}
-            </button>
-            <button
-              className="ufv-btn ufv-btn-ghost ufv-btn-danger"
-              title={t('sheet.deleteColTitle')}
-              onClick={() => mutate({ op: 'deleteCol', sheetIndex: activeSheet, atCol: selected.col })}
-            >
-              {t('sheet.deleteColBtn')}
-            </button>
-            <span className="ufv-divider" />
-            <button
-              className="ufv-btn ufv-btn-ghost"
-              title={t('sheet.sortAscTitle')}
-              onClick={() => mutate({ op: 'sortCol', sheetIndex: activeSheet, col: selected.col, asc: true })}
-            >
-              ↑ A–Z
-            </button>
-            <button
-              className="ufv-btn ufv-btn-ghost"
-              title={t('sheet.sortDescTitle')}
-              onClick={() => mutate({ op: 'sortCol', sheetIndex: activeSheet, col: selected.col, asc: false })}
-            >
-              ↓ Z–A
-            </button>
-            <button
-              className={`ufv-btn ufv-btn-ghost ${showReplace ? 'ufv-btn-active' : ''}`}
-              title={t('sheet.replaceTitle')}
-              onClick={() => setShowReplace((v) => !v)}
-            >
-              {t('sheet.replaceBtn')}
-            </button>
-          </>
-        )}
+      {/* Row 2: Classic Excel Formula Bar */}
+      <div className="ufv-formula-bar">
+        <span className="ufv-cell-ref" title={rangeRefLabel}>
+          {rangeRefLabel}
+        </span>
+        <span className="ufv-fx">fx</span>
+        <input
+          className="ufv-input ufv-formula-input"
+          readOnly={!canEdit}
+          value={formulaInput}
+          placeholder={canEdit ? t('sheet.formulaPlaceholderEdit') : t('sheet.formulaPlaceholderView')}
+          onChange={(e) => {
+            setEditing(true);
+            setFormulaInput(e.target.value);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitCellEdit(formulaInput, e.shiftKey ? 'up' : 'down');
+            }
+            if (e.key === 'Escape') setEditing(false);
+          }}
+          onBlur={() => {
+            if (editing) commitCellEdit(formulaInput);
+          }}
+        />
       </div>
 
       {isFiltering && (
@@ -632,6 +1174,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
             onChange={(e) => setReplaceText(e.target.value)}
           />
           <button
+            type="button"
             className="ufv-btn ufv-btn-primary"
             onClick={() => {
               if (findText) {
@@ -641,7 +1184,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           >
             {t('sheet.replaceAllBtn')}
           </button>
-          <button className="ufv-btn ufv-btn-ghost" onClick={() => setShowReplace(false)}>
+          <button type="button" className="ufv-btn ufv-btn-ghost" onClick={() => setShowReplace(false)}>
             {t('common.close')}
           </button>
         </div>
@@ -652,8 +1195,11 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
         className="ufv-table-wrap"
         tabIndex={0}
         onKeyDown={handleGridKeyDown}
+        onPaste={handleGridPaste}
       >
-        <table className={`ufv-table ${wrapText ? 'ufv-table-wrap-text' : ''}`}>
+        <table
+          className={`ufv-table ${wrapText ? 'ufv-table-wrap-text' : ''} ${freezeTopRow ? 'ufv-table-freeze-row1' : ''}`}
+        >
           <colgroup>
             <col width={44} />
             {Array.from({ length: colCount }, (_, c) => (
@@ -662,96 +1208,365 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           </colgroup>
           <thead>
             <tr>
-              <th className="ufv-row-num">#</th>
-              {Array.from({ length: colCount }, (_, c) => (
-                <th
-                  key={c}
-                  className={`ufv-col-th ${filterCol === c ? 'ufv-col-th-filtered' : ''}`}
-                >
-                  <span>{colIndexToLetter(c)}</span>
-                  <span
-                    className="ufv-col-resizer"
-                    title={t('sheet.colResizeTitle')}
-                    onDoubleClick={(e) => {
-                      e.stopPropagation();
-                      setColWidths((prev) => {
-                        const next = { ...prev };
-                        delete next[c];
-                        return next;
-                      });
+              <th
+                className="ufv-row-num ufv-corner-cell"
+                onClick={() => {
+                  if (displayedRows.length === 0) return;
+                  setAnchor({ row: displayedRows[0].absRow, col: 0 });
+                  setSelected({
+                    row: displayedRows[displayedRows.length - 1].absRow,
+                    col: colCount - 1,
+                  });
+                }}
+              >
+                #
+              </th>
+              {Array.from({ length: colCount }, (_, c) => {
+                const isColSelected = c >= selRange.minCol && c <= selRange.maxCol;
+                return (
+                  <th
+                    key={c}
+                    className={`ufv-col-th ${filterCol === c ? 'ufv-col-th-filtered' : ''} ${isColSelected ? 'ufv-col-th-selected' : ''} ${openColMenu === c ? 'ufv-col-th-menu-open' : ''}`}
+                    onClick={() => {
+                      if (displayedRows.length === 0) return;
+                      setAnchor({ row: displayedRows[0].absRow, col: c });
+                      setSelected({ row: displayedRows[displayedRows.length - 1].absRow, col: c });
                     }}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      const th = e.currentTarget.parentElement;
-                      const startW = colWidths[c] ?? th?.getBoundingClientRect().width ?? 140;
-                      resizeRef.current = { col: c, startX: e.clientX, startW };
-                    }}
-                  />
-                </th>
-              ))}
+                  >
+                    <span>{colIndexToLetter(c)}</span>
+                    <button
+                      type="button"
+                      className="ufv-col-menu-btn"
+                      title={t('sheet.colMenuTitle')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenMenu(null);
+                        setContextCell(null);
+                        setOpenColMenu((cur) => (cur === c ? null : c));
+                      }}
+                    >
+                      ▾
+                    </button>
+                    {openColMenu === c && (
+                      <div
+                        className="ufv-dropdown ufv-col-dropdown"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          className="ufv-dropdown-item"
+                          disabled={!canEdit}
+                          onClick={() => {
+                            closeAllMenus();
+                            mutate({ op: 'sortCol', sheetIndex: activeSheet, col: c, asc: true });
+                          }}
+                        >
+                          <span>↑ {t('sheet.sortAscTitle')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="ufv-dropdown-item"
+                          disabled={!canEdit}
+                          onClick={() => {
+                            closeAllMenus();
+                            mutate({ op: 'sortCol', sheetIndex: activeSheet, col: c, asc: false });
+                          }}
+                        >
+                          <span>↓ {t('sheet.sortDescTitle')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="ufv-dropdown-item"
+                          onClick={() => {
+                            closeAllMenus();
+                            setFilterCol(c);
+                            filterInputRef.current?.focus();
+                          }}
+                        >
+                          <span>{t('sheet.filterThisCol')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="ufv-dropdown-item"
+                          onClick={() => {
+                            closeAllMenus();
+                            autoFitColumn(c);
+                          }}
+                        >
+                          <span>{t('sheet.autoFitCol')}</span>
+                        </button>
+                        {canEdit && (
+                          <>
+                            <div className="ufv-dropdown-sep" />
+                            <button
+                              type="button"
+                              className="ufv-dropdown-item"
+                              onClick={() => {
+                                closeAllMenus();
+                                mutate({ op: 'insertCol', sheetIndex: activeSheet, atCol: c });
+                              }}
+                            >
+                              <span>{t('sheet.insertColLeft')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="ufv-dropdown-item"
+                              onClick={() => {
+                                closeAllMenus();
+                                mutate({ op: 'insertCol', sheetIndex: activeSheet, atCol: c + 1 });
+                              }}
+                            >
+                              <span>{t('sheet.insertColRight')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="ufv-dropdown-item ufv-dropdown-danger"
+                              onClick={() => {
+                                closeAllMenus();
+                                mutate({ op: 'deleteCol', sheetIndex: activeSheet, atCol: c });
+                              }}
+                            >
+                              <span>{t('sheet.deleteColTitle')}</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    <span
+                      className="ufv-col-resizer"
+                      title={t('sheet.colResizeTitle')}
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        autoFitColumn(c);
+                      }}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        const th = e.currentTarget.parentElement;
+                        const startW = colWidths[c] ?? th?.getBoundingClientRect().width ?? 140;
+                        resizeRef.current = { col: c, startX: e.clientX, startW };
+                      }}
+                    />
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
-            {displayedRows.map(({ r, absRow, isPinnedHeader }) => (
-              <tr
-                key={isPinnedHeader ? 'pinned-header-0' : absRow}
-                className={absRow === 0 ? 'ufv-row-header' : ''}
-              >
-                <td className="ufv-row-num">{absRow + 1}</td>
-                {Array.from({ length: colCount }, (_, c) => {
-                  const key = `${absRow}:${c}`;
-                  if (mergeHiddenSet.has(key)) return null;
-                  const span = mergeOriginMap.get(key);
-                  const cell = r[c];
-                  const isSel = selected.row === absRow && selected.col === c;
-                  const isNum = cell?.type === 'number';
-                  const isFormula = Boolean(cell?.formula);
-                  const shouldHighlight =
-                    isFiltering &&
-                    !isPinnedHeader &&
-                    (filterCol < 0 || filterCol === c) &&
-                    Boolean(cell?.value);
-                  return (
-                    <td
-                      key={c}
-                      rowSpan={span?.rowSpan}
-                      colSpan={span?.colSpan}
-                      className={`${isSel ? 'ufv-cell-selected' : ''} ${isNum ? 'ufv-cell-num' : ''} ${isFormula ? 'ufv-cell-formula' : ''}`}
-                      title={cell?.formula ? `=${cell.formula} → ${cell.value}` : cell?.value ?? ''}
-                      onClick={() => {
-                        setSelected({ row: absRow, col: c });
-                        setEditing(false);
-                        tableWrapRef.current?.focus({ preventScroll: true });
-                      }}
-                      onDoubleClick={() => {
-                        if (!canEdit) return;
-                        setSelected({ row: absRow, col: c });
-                        setFormulaInput(cell?.formula ? `=${cell.formula}` : cell?.value ?? '');
-                        setEditing(true);
-                      }}
-                    >
-                      {isSel && editing && canEdit ? (
-                        <input
-                          className="ufv-cell-editor"
-                          autoFocus
-                          value={formulaInput}
-                          onChange={(e) => setFormulaInput(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') commitCellEdit(formulaInput);
-                            if (e.key === 'Escape') setEditing(false);
-                          }}
-                          onBlur={() => commitCellEdit(formulaInput)}
-                        />
-                      ) : shouldHighlight ? (
-                        renderHighlightedText(cell?.value ?? '', highlightTerms, matchExact, highlightRegex)
-                      ) : (
-                        cell?.value ?? ''
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
+            {displayedRows.map(({ r, absRow, isPinnedHeader }) => {
+              const isRowSelected = absRow >= selRange.minRow && absRow <= selRange.maxRow;
+              return (
+                <tr
+                  key={isPinnedHeader ? 'pinned-header-0' : absRow}
+                  className={absRow === 0 ? 'ufv-row-header' : ''}
+                >
+                  <td
+                    className={`ufv-row-num ${isRowSelected ? 'ufv-row-num-selected' : ''}`}
+                    onClick={() => {
+                      setAnchor({ row: absRow, col: 0 });
+                      setSelected({ row: absRow, col: colCount - 1 });
+                      tableWrapRef.current?.focus({ preventScroll: true });
+                    }}
+                  >
+                    {absRow + 1}
+                  </td>
+                  {Array.from({ length: colCount }, (_, c) => {
+                    const key = `${absRow}:${c}`;
+                    if (mergeHiddenSet.has(key)) return null;
+                    const span = mergeOriginMap.get(key);
+                    const cell = r[c];
+                    const isSel = selected.row === absRow && selected.col === c;
+                    const inRange =
+                      selRange.isMulti &&
+                      absRow >= selRange.minRow &&
+                      absRow <= selRange.maxRow &&
+                      c >= selRange.minCol &&
+                      c <= selRange.maxCol;
+                    const isCtxHere = contextCell?.row === absRow && contextCell?.col === c;
+                    const isNum = cell?.type === 'number';
+                    const isFormula = Boolean(cell?.formula);
+                    const displayVal = showFormulas && cell?.formula ? `=${cell.formula}` : cell?.value ?? '';
+                    const shouldHighlight =
+                      isFiltering &&
+                      !isPinnedHeader &&
+                      (filterCol < 0 || filterCol === c) &&
+                      Boolean(displayVal);
+                    return (
+                      <td
+                        key={c}
+                        rowSpan={span?.rowSpan}
+                        colSpan={span?.colSpan}
+                        className={`${isSel ? 'ufv-cell-selected' : ''} ${inRange && !isSel ? 'ufv-cell-in-range' : ''} ${isNum ? 'ufv-cell-num' : ''} ${isFormula ? 'ufv-cell-formula' : ''} ${isCtxHere ? 'ufv-cell-ctx-host' : ''}`}
+                        title={cell?.formula ? `=${cell.formula} → ${cell.value}` : cell?.value ?? ''}
+                        onMouseDown={(e) => {
+                          if (e.button !== 0) return;
+                          closeAllMenus();
+                          if (e.shiftKey) {
+                            setSelected({ row: absRow, col: c });
+                            setEditing(false);
+                          } else {
+                            draggingRangeRef.current = true;
+                            selectSingle(absRow, c);
+                          }
+                          tableWrapRef.current?.focus({ preventScroll: true });
+                        }}
+                        onMouseEnter={() => {
+                          if (draggingRangeRef.current) {
+                            setSelected({ row: absRow, col: c });
+                          }
+                        }}
+                        onContextMenu={(e) => handleCellContextMenu(e, absRow, c)}
+                        onDoubleClick={() => {
+                          if (!canEdit) return;
+                          selectSingle(absRow, c);
+                          setFormulaInput(cell?.formula ? `=${cell.formula}` : cell?.value ?? '');
+                          setEditing(true);
+                        }}
+                      >
+                        {isSel && editing && canEdit ? (
+                          <input
+                            className="ufv-cell-editor"
+                            autoFocus
+                            value={formulaInput}
+                            onChange={(e) => setFormulaInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitCellEdit(formulaInput, e.shiftKey ? 'up' : 'down');
+                              } else if (e.key === 'Tab') {
+                                e.preventDefault();
+                                commitCellEdit(formulaInput, e.shiftKey ? 'left' : 'right');
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                setEditing(false);
+                                tableWrapRef.current?.focus({ preventScroll: true });
+                              }
+                            }}
+                            onBlur={() => commitCellEdit(formulaInput)}
+                          />
+                        ) : shouldHighlight ? (
+                          renderHighlightedText(displayVal, highlightTerms, matchExact, highlightRegex)
+                        ) : (
+                          displayVal
+                        )}
+
+                        {isCtxHere && (
+                          <div
+                            className="ufv-dropdown ufv-ctx-menu"
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              className="ufv-dropdown-item"
+                              onClick={() => {
+                                closeAllMenus();
+                                copySelectionTsv();
+                              }}
+                            >
+                              <span>{t('sheet.copySelection')}</span>
+                              <span className="ufv-dropdown-kbd">Ctrl+C</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="ufv-dropdown-item"
+                              disabled={!canEdit}
+                              onClick={() => {
+                                closeAllMenus();
+                                void pasteFromClipboardApi();
+                              }}
+                            >
+                              <span>{t('sheet.pasteHere')}</span>
+                              <span className="ufv-dropdown-kbd">Ctrl+V</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="ufv-dropdown-item"
+                              onClick={() => {
+                                closeAllMenus();
+                                filterByCellValue(c, cell?.value ?? '');
+                              }}
+                            >
+                              <span>{t('sheet.filterByCell')}</span>
+                            </button>
+                            <div className="ufv-dropdown-sep" />
+                            <button
+                              type="button"
+                              className="ufv-dropdown-item"
+                              disabled={!canEdit}
+                              onClick={() => {
+                                closeAllMenus();
+                                mutate({ op: 'sortCol', sheetIndex: activeSheet, col: c, asc: true });
+                              }}
+                            >
+                              <span>↑ {t('sheet.sortAscTitle')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="ufv-dropdown-item"
+                              disabled={!canEdit}
+                              onClick={() => {
+                                closeAllMenus();
+                                mutate({ op: 'sortCol', sheetIndex: activeSheet, col: c, asc: false });
+                              }}
+                            >
+                              <span>↓ {t('sheet.sortDescTitle')}</span>
+                            </button>
+                            {canEdit && (
+                              <>
+                                <div className="ufv-dropdown-sep" />
+                                <button
+                                  type="button"
+                                  className="ufv-dropdown-item"
+                                  onClick={() => {
+                                    closeAllMenus();
+                                    mutate({ op: 'insertRow', sheetIndex: activeSheet, atRow: absRow });
+                                  }}
+                                >
+                                  <span>{t('sheet.insertRowAbove')}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ufv-dropdown-item"
+                                  onClick={() => {
+                                    closeAllMenus();
+                                    mutate({ op: 'insertRow', sheetIndex: activeSheet, atRow: absRow + 1 });
+                                  }}
+                                >
+                                  <span>{t('sheet.insertRowBelow')}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ufv-dropdown-item ufv-dropdown-danger"
+                                  onClick={() => {
+                                    closeAllMenus();
+                                    mutate({ op: 'deleteRow', sheetIndex: activeSheet, atRow: absRow });
+                                  }}
+                                >
+                                  <span>{t('sheet.deleteRowTitle')}</span>
+                                </button>
+                                <div className="ufv-dropdown-sep" />
+                                <button
+                                  type="button"
+                                  className="ufv-dropdown-item"
+                                  onClick={() => {
+                                    closeAllMenus();
+                                    clearSelectedCells();
+                                  }}
+                                >
+                                  <span>{t('sheet.clearCells')}</span>
+                                  <span className="ufv-dropdown-kbd">Del</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
 
             {isFiltering && rows.length === 0 && (
               <tr>
@@ -773,6 +1588,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
         <div className="ufv-sheet-tabs">
           {canEdit && (
             <button
+              type="button"
               className="ufv-btn ufv-btn-ghost"
               title={t('sheet.addSheetTitle')}
               onClick={() => {
@@ -785,6 +1601,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           )}
           {sheets.map((s, idx) => (
             <button
+              type="button"
               key={`${s.name}-${idx}`}
               className={`ufv-sheet-tab ${idx === activeSheet ? 'ufv-sheet-tab-active' : ''}`}
               onClick={() => {
@@ -806,6 +1623,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           ))}
           {canEdit && sheets.length > 1 && (
             <button
+              type="button"
               className="ufv-btn ufv-btn-ghost ufv-btn-danger"
               title={t('sheet.deleteSheetTitle')}
               onClick={() => {
@@ -819,7 +1637,25 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
           )}
         </div>
 
+        {/* Live Excel status bar aggregates + pager */}
         <div className="ufv-sheet-pager">
+          {selectionStats && (
+            <div className="ufv-excel-stats">
+              <span>{t('sheet.statusCount', { val: selectionStats.nonEmpty })}</span>
+              {selectionStats.numCount > 0 && (
+                <>
+                  <span>· {t('sheet.statusSum', { val: formatStatNum(selectionStats.sum) })}</span>
+                  <span>· {t('sheet.statusAvg', { val: formatStatNum(selectionStats.avg) })}</span>
+                  <span className="ufv-hide-narrow">
+                    · {t('sheet.statusMin', { val: formatStatNum(selectionStats.min) })}
+                  </span>
+                  <span className="ufv-hide-narrow">
+                    · {t('sheet.statusMax', { val: formatStatNum(selectionStats.max) })}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
           <span className="ufv-meta-muted">
             {filteredRows !== undefined
               ? t('sheet.matchedRows', { filtered: filteredRows, total: totalRows })
@@ -830,6 +1666,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
                 })}
           </span>
           <button
+            type="button"
             className="ufv-btn ufv-btn-ghost"
             disabled={startRow <= 0}
             title={t('sheet.prevPageTitle', { size: PAGE_SIZE })}
@@ -838,6 +1675,7 @@ export default function SpreadsheetViewer({ payload, canEdit }: Props) {
             ‹
           </button>
           <button
+            type="button"
             className="ufv-btn ufv-btn-ghost"
             disabled={startRow + PAGE_SIZE >= effectiveTotal}
             title={t('sheet.nextPageTitle', { size: PAGE_SIZE })}

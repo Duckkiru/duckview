@@ -89,6 +89,34 @@ export function applySpreadsheetMutation(
       break;
     }
 
+    case 'setRange': {
+      if (!Array.isArray(mut.cells) || mut.cells.length === 0) break;
+      const limit = Math.min(mut.cells.length, 10_000);
+      const dirty: Array<{ sheetIndex: number; row: number; col: number }> = [];
+      for (let i = 0; i < limit; i++) {
+        const entry = mut.cells[i];
+        if (!entry || entry.row < 0 || entry.col < 0) continue;
+        while (sheet.rows.length <= entry.row) sheet.rows.push([]);
+        const row = sheet.rows[entry.row];
+        while (row.length <= entry.col) row.push(emptyCell());
+        const val = entry.value ?? '';
+        const formula = val.startsWith('=') ? val.slice(1) : undefined;
+        if (formula) {
+          const computed = evaluateFormula(formula, workbook, mut.sheetIndex);
+          row[entry.col] = makeEditedCell(computed, formula, maxDisplayChars);
+        } else {
+          row[entry.col] = makeEditedCell(val, undefined, maxDisplayChars);
+        }
+        sheet.colCount = Math.max(sheet.colCount, entry.col + 1);
+        dirty.push({ sheetIndex: mut.sheetIndex, row: entry.row, col: entry.col });
+      }
+      invalidateSheetSearchIndex(sheet);
+      if (dirty.length > 0) {
+        recalculateDirtyCells(workbook, dirty, maxDisplayChars);
+      }
+      break;
+    }
+
     case 'recalculate': {
       recalculateWorkbookFormulas(workbook, maxDisplayChars);
       invalidateSheetSearchIndex(sheet);

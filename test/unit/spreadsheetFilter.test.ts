@@ -2,7 +2,8 @@
 // All Rights Reserved.
 
 import { describe, expect, it } from 'vitest';
-import type { ParsedSheetData } from '../../src/adapters/spreadsheetAdapter';
+import type { ParsedSheetData, ParsedWorkbook } from '../../src/adapters/spreadsheetAdapter';
+import { applySpreadsheetMutation } from '../../src/adapters/spreadsheetMutations';
 import type { SpreadsheetCell } from '../../src/core/protocol';
 import {
   extractHighlightTerms,
@@ -98,5 +99,50 @@ describe('Spreadsheet Advanced Filter Engine', () => {
     expect(tsv.split('\n')).toHaveLength(2);
     expect(tsv).toContain('Mã\tTên\tDân số\tCấp\tGhi chú');
     expect(tsv).toContain('66\tTỉnh Đắk Lắk\t1,900,000\tTỉnh\tTây Nguyên');
+  });
+
+  it('applies batch setRange mutations (Excel TSV paste/clear) and auto-recalculates dependent formulas', () => {
+    const wb: ParsedWorkbook = {
+      encoding: 'utf-8',
+      warnings: [],
+      sheets: [
+        {
+          name: 'Sheet1',
+          colCount: 3,
+          rows: [
+            [cell('10'), cell('20'), cell('30', 'SUM(A1:B1)')],
+            [cell('5'), cell('15'), cell('20', 'SUM(A2:B2)')],
+          ],
+        },
+      ],
+    };
+
+    applySpreadsheetMutation(wb, {
+      op: 'setRange',
+      sheetIndex: 0,
+      cells: [
+        { row: 0, col: 0, value: '100' },
+        { row: 0, col: 1, value: '250' },
+        { row: 1, col: 0, value: '50' },
+        { row: 2, col: 2, value: '=SUM(C1:C2)' },
+      ],
+    });
+
+    expect(wb.sheets[0].rows[0][2].value).toBe('350');
+    expect(wb.sheets[0].rows[1][2].value).toBe('65');
+    expect(wb.sheets[0].rows[2][2].value).toBe('415');
+    expect(wb.sheets[0].rows[2][2].formula).toBe('SUM(C1:C2)');
+
+    // Clear range
+    applySpreadsheetMutation(wb, {
+      op: 'setRange',
+      sheetIndex: 0,
+      cells: [
+        { row: 0, col: 0, value: '' },
+        { row: 0, col: 1, value: '' },
+      ],
+    });
+    expect(wb.sheets[0].rows[0][0].type).toBe('empty');
+    expect(wb.sheets[0].rows[0][2].value).toBe('0');
   });
 });
